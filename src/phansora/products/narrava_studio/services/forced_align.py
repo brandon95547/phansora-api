@@ -38,7 +38,7 @@ import subprocess
 from threading import Lock
 from typing import List, Optional, Sequence, Tuple
 
-from phansora.shared import gpu
+from phansora.shared import gpu, memory
 
 logger = logging.getLogger("narrava-studio.forced-align")
 
@@ -115,7 +115,7 @@ def _load():
                 f"The forced-alignment model could not be loaded: {exc}"
             ) from exc
         _MODEL, _BUNDLE = model, bundle
-        logger.info("Forced aligner ready on %s", _device())
+        logger.info("Forced aligner ready on %s; %s.", _device(), memory.describe())
         return _MODEL, _BUNDLE
 
 

@@ -27,7 +27,7 @@ from collections import OrderedDict
 from threading import Lock
 from typing import Any, List, Tuple
 
-from phansora.shared import gpu
+from phansora.shared import gpu, memory
 
 logger = logging.getLogger("phansora.whisper")
 
@@ -103,6 +103,7 @@ def load(model_name: str):
                 "The API log has the cause."
             ) from exc
         _MODELS[key] = model
+        logger.info("Speech model %r loaded on %s; %s.", model_name, device, memory.describe())
         while len(_MODELS) > _MAX_MODELS:
             _MODELS.popitem(last=False)
         return model

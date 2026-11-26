@@ -72,6 +72,8 @@ than in lockstep with the code.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import functools
 import hashlib
 import logging
 import os
@@ -84,7 +86,7 @@ from threading import Lock
 from typing import Callable, Optional, Sequence
 
 from phansora.products.spokenverse import admission
-from phansora.shared import gpu
+from phansora.shared import gpu, memory
 from phansora.shared.utils.tts_text import normalize_for_tts
 
 logger = logging.getLogger(__name__)
@@ -161,6 +163,34 @@ def _env_int(name: str, default: int) -> int:
         return int(raw) if raw else default
     except ValueError:
         return default
+
+
+@contextlib.contextmanager
+def _vllm_swap_space(gb: float):
+    """Start vLLM with ``gb`` of CPU swap space instead of its default 4 GB.
+
+    vLLM keeps a pinned host-memory reserve to page its KV cache out to when the GPU cache
+    fills. CosyVoice builds its EngineArgs itself (cosyvoice/cli/model.py ``load_vllm``) and
+    leaves this at vLLM's default, so on prod the API held 21,845 CPU blocks — about 4 GB of
+    locked RAM — beside a GPU cache of 1.27 GB that one narration at a time never fills
+    (2026-11-26). With none, vLLM recomputes a preempted request instead of swapping it,
+    which is the same outcome for a request that is never preempted.
+
+    ``load_vllm`` imports EngineArgs from the vllm package when it runs, so the default is
+    swapped there for the length of the load and put back after. CosyVoice is a checkout we
+    do not edit, which is why this happens here rather than in its call.
+    """
+    try:
+        import vllm  # type: ignore
+    except Exception:  # noqa: BLE001 — no vLLM, nothing to configure
+        yield
+        return
+    real = vllm.EngineArgs
+    vllm.EngineArgs = functools.partial(real, swap_space=gb)
+    try:
+        yield
+    finally:
+        vllm.EngineArgs = real
 
 
 def _cuda_available() -> bool:
@@ -272,10 +302,11 @@ def _load_cosy():
             from cosyvoice.cli.cosyvoice import AutoModel  # type: ignore
 
             model_dir = _model_dir(repo)
+            swap_gb = max(0.0, _env_float("COSYVOICE3_VLLM_SWAP_GB", 0.0))
             logger.info(
-                "Loading CosyVoice from %s (fp16=%s, vllm=%s, trt=%s) — first run also "
-                "captures CUDA graphs / builds the TRT engine.",
-                model_dir, use_fp16, use_vllm, use_trt,
+                "Loading CosyVoice from %s (fp16=%s, vllm=%s, trt=%s, vllm swap=%s GB) — first "
+                "run also captures CUDA graphs / builds the TRT engine. Before: %s.",
+                model_dir, use_fp16, use_vllm, use_trt, swap_gb, memory.describe(),
             )
             # NOTE: no load_jit here. CosyVoice3.__init__ does not accept it (CosyVoice2's
             # did); passing it raises TypeError.
@@ -285,13 +316,14 @@ def _load_cosy():
             # context down with it — the fifteen-hour outage in shared/gpu.py's header.
             # Only with vLLM on a GPU is there a capture to protect; on CPU the gate would
             # make whisper wait for nothing.
-            with gpu.exclusive("the CosyVoice load", active=use_vllm):
+            with gpu.exclusive("the CosyVoice load", active=use_vllm), _vllm_swap_space(swap_gb):
                 _COSY = AutoModel(
                     model_dir=model_dir,
                     load_trt=use_trt,
                     load_vllm=use_vllm,
                     fp16=use_fp16,
                 )
+            logger.info("CosyVoice loaded; %s.", memory.describe())
         except gpu.GpuBusy:
             # Nothing was loaded and nothing was corrupted: the device was busy. Let this
             # propagate untouched so the next request tries again on an idle GPU, and do
