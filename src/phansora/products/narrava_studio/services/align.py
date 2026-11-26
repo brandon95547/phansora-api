@@ -345,8 +345,23 @@ def _model_name() -> str:
     return (os.getenv("NARRAVA_ALIGN_MODEL") or os.getenv("WHISPER_MODEL") or "base").strip()
 
 
-def _transcribe(audio_path: str, **options) -> list:
-    """Whisper's segments for ``audio_path``, decoded with ``options``.
+def _song_model_name() -> str:
+    """Which whisper model hears a SONG: ``NARRAVA_LYRICS_MODEL``, else the aligner's.
+
+    Its own setting because a song is the hardest audio whisper meets and nothing corrects
+    the wording afterwards. Measured on prod (2026-11-26, "Dissolution of Form", 2:22 with a
+    quiet backing track): ``base`` dropped the line "light's first rays" whole and misheard
+    five more words ("unjusted", "define", "disillusion"), where ``large-v3-turbo`` heard all
+    261 words right, in 31 s on the A4000, with word starts a median 0.04 s from
+    ``medium.en``'s. Narration keeps the small model: there the words are known, and only
+    where each one sits is asked.
+    """
+    return (os.getenv("NARRAVA_LYRICS_MODEL") or "").strip() or _model_name()
+
+
+def _transcribe(audio_path: str, model: Optional[str] = None, **options) -> list:
+    """Whisper's segments for ``audio_path``, decoded with ``options`` by ``model`` (the
+    aligner's, unless a caller names another).
 
     The model is the process's shared one (shared/audio/whisper.py), and the decode runs as
     a guest of the GPU when whisper is on one: the voice engine captures CUDA graphs when it
@@ -354,7 +369,7 @@ def _transcribe(audio_path: str, **options) -> list:
     — see shared/gpu.py. Transcription waits for the load rather than walking into it.
     """
     try:
-        segments, _ = whisper.transcribe(audio_path, _model_name(), **options)
+        segments, _ = whisper.transcribe(audio_path, model or _model_name(), **options)
     except gpu.GpuBusy as busy:
         raise AlignmentUnavailable(str(busy)) from busy
     except whisper.WhisperUnavailable as exc:
@@ -752,13 +767,13 @@ def lyric_words(
 
 
 def _sung_decode(audio_path: str, language: Optional[str]) -> list:
-    """Whisper's segments for a music track.
+    """Whisper's segments for a music track, heard by the song model (_song_model_name).
 
-    The same model narration is aligned with. A larger one would hear singing better, but
-    this is the one the box already runs; a word it is unsure of is flagged instead.
+    A word it is still unsure of is flagged rather than dropped.
     """
     return _transcribe(
         audio_path,
+        model=_song_model_name(),
         word_timestamps=True,
         # Off, as in the aligner: captions and scenes are laid on the file's own timeline,
         # gaps and all. Silero's VAD is a speech detector too, and a voice under a band is

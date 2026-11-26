@@ -143,6 +143,54 @@ def test_lyric_words_asks_for_wording_and_the_files_own_timeline(monkeypatch):
     assert seen["language"] == "en"
 
 
+def _model_asked(monkeypatch, env):
+    """Which model name a song decode loads, with ``env`` set."""
+    from phansora.products.narrava_studio.services import align
+    from phansora.shared.audio import whisper
+
+    for key in ("NARRAVA_LYRICS_MODEL", "NARRAVA_ALIGN_MODEL", "WHISPER_MODEL"):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    asked = []
+
+    class Model:
+        def transcribe(self, path, **kwargs):
+            return iter([_seg((" Run", 0.5, 0.9))]), None
+
+    monkeypatch.setattr(whisper, "load", lambda name: asked.append(name) or Model())
+    align.lyric_words("song.m4a")
+    return asked[0]
+
+
+def test_a_song_is_heard_by_its_own_model(monkeypatch):
+    """A small model drops and mishears sung lines (prod, 2026-11-26), so songs name their own."""
+    env = {"NARRAVA_LYRICS_MODEL": "large-v3-turbo", "NARRAVA_ALIGN_MODEL": "base"}
+    assert _model_asked(monkeypatch, env) == "large-v3-turbo"
+
+
+def test_without_its_own_model_a_song_uses_the_aligners(monkeypatch):
+    assert _model_asked(monkeypatch, {"NARRAVA_ALIGN_MODEL": "small"}) == "small"
+    assert _model_asked(monkeypatch, {"WHISPER_MODEL": "base"}) == "base"
+
+
+def test_narration_keeps_the_aligners_model(monkeypatch):
+    from phansora.products.narrava_studio.services import align
+    from phansora.shared.audio import whisper
+
+    monkeypatch.setenv("NARRAVA_LYRICS_MODEL", "large-v3-turbo")
+    monkeypatch.setenv("NARRAVA_ALIGN_MODEL", "base")
+    asked = []
+
+    class Model:
+        def transcribe(self, path, **kwargs):
+            return iter([]), None
+
+    monkeypatch.setattr(whisper, "load", lambda name: asked.append(name) or Model())
+    align._heard("narration.wav", None)
+    assert asked == ["base"]
+
+
 def test_a_file_whisper_cannot_read_is_a_user_error_not_a_crash(monkeypatch):
     from phansora.products.narrava_studio.services import align
     from phansora.shared.audio import whisper

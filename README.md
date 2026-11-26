@@ -53,6 +53,7 @@ because that provider has no `ANTHROPIC_MODEL` var to resolve through.
 | SpokenVerse | text→speech + voice cloning | Fun-CosyVoice3-0.5B-RL | `TTS_ENGINE`, `COSYVOICE3_MODEL_DIR` |
 | SpokenVerse | audio→text | faster-whisper | `WHISPER_MODEL` (`base`) |
 | Narrava Studio | word-level narration timing | faster-whisper | `NARRAVA_ALIGN_MODEL` → `WHISPER_MODEL` |
+| Narrava Studio | song words for captions and the storyboard | faster-whisper | `NARRAVA_LYRICS_MODEL` → `NARRAVA_ALIGN_MODEL` → `WHISPER_MODEL` |
 
 Transcription and alignment resolve separately on purpose: transcription wants accuracy,
 alignment wants speed over a file whose text is already known.
