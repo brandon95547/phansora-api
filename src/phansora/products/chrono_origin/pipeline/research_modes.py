@@ -391,6 +391,16 @@ _SEQUENCE_RULES = {
         "its uncertainty in \"certainty\": established, approximate, disputed, or traditional "
         "(held by a tradition but not established by evidence)."
     ),
+    "developmental": (
+        "DEVELOPMENTAL ORDER. Trace how the subject (an idea, system, institution, technology "
+        "or whatever else it is) evolved over time: its earliest form, then each stage at which "
+        "it changed, through to its present or final form, oldest first. Each entry is one stage "
+        "of that development, not every event that involved the subject. In \"significance\" say "
+        "what changed from the stage before, what brought the change about, and what it carried "
+        "forward or left behind. Where branches or rival forms developed side by side, give each "
+        "its own entry and say which it grew from. Date each stage where the evidence allows, and "
+        "mark its uncertainty in \"certainty\": established, approximate, disputed, or traditional."
+    ),
 }
 
 

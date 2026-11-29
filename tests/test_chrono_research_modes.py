@@ -142,6 +142,12 @@ class TestChronology:
         assert "align the parallel passages" in narrative
         assert "where that evidence converges" in rm.chronology_prompt("X", None, spec("historical"))
         assert "Mark its uncertainty" in rm.chronology_prompt("X", None, spec("historical"))
+        developmental = rm.chronology_prompt("X", None, spec("developmental"))
+        assert "how the subject" in developmental and "evolved over time" in developmental
+        assert "what changed from the stage before" in developmental
+        # Dated stages, so the board sorts them by date and asks for no placement.
+        assert rm.ordering_for(spec("developmental")) == "date"
+        assert '"placement"' not in developmental
         # The order of an interpretation's own stages left with it.
         with pytest.raises(ValidationError):
             spec("symbolic")
@@ -453,7 +459,7 @@ class TestTheIdsMatchTheDashboard:
             "chronology", "genealogy", "origins", "interpretations", "parallels", "translations",
             "establishment")
         assert get_args(m.ResearchDirection) == ("ancestors", "descendants", "both")
-        assert get_args(m.ResearchSequence) == ("narrative", "historical")
+        assert get_args(m.ResearchSequence) == ("narrative", "historical", "developmental")
         assert list(rm.CHRONOLOGY_PERSPECTIVES) == ["narrative", "historical"]
         assert list(rm.INTERPRETATION_READINGS) == [
             "coded_political", "numerical", "ritual", "mystical", "solar_astronomical", "initiatory"]

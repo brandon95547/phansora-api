@@ -183,7 +183,7 @@ ResearchPerspective = Literal[
     # genealogy (historical, textual shared)
     "traditional",
 ]
-ResearchSequence = Literal["narrative", "historical"]
+ResearchSequence = Literal["narrative", "historical", "developmental"]
 ResearchDirection = Literal["ancestors", "descendants", "both"]
 
 
