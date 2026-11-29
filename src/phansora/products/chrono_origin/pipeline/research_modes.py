@@ -32,8 +32,8 @@ from ..models import ResearchSpec
 CHRONOLOGY_PERSPECTIVES = {
     "narrative": (
         "Narrative",
-        "what the texts and traditions say happened: every telling of the account, its "
-        "events aligned into one sequence across all of them",
+        "what happens within the original narrative and in what order: the events its own "
+        "source texts narrate, aligned into one sequence across every text that tells the story",
     ),
     "historical": (
         "Evidence",
@@ -369,20 +369,42 @@ def origins_addendum(title: str, spec: Optional[ResearchSpec]) -> str:
 # ---------------------------------------------------------------------- chronology
 _SEQUENCE_RULES = {
     "narrative": (
-        "UNIFIED NARRATIVE ORDER. Reconstruct ONE sequence of events from every account of "
-        "it, not the order of any one book or source, and not the order the sources were "
-        "written in. Where the subject is told in several books, texts or tellings (parallel "
-        "histories, several gospels, an episode retold in a later book, rival versions in "
-        "different traditions), align the parallel passages: each event is one entry, placed "
-        "where it falls in the reconstructed sequence, with every passage that tells it named "
-        "in \"sources\". Where the accounts place an event differently, place it where the "
-        "weight of the accounts puts it and say in \"conflicts\" which places it elsewhere; "
-        "where the order cannot be determined, say so there too. In \"placement\" say what "
-        "puts each event at this point rather than earlier or later: where it falls in each "
-        "account that tells it (what comes just before and after it there), any wording in "
-        "the text that fixes its time (a beginning, \"after these things\", a feast, a "
-        "season, a reign, an age), or, where the accounts do not settle it, the harmony or "
-        "scholarly tradition that places it here, named."
+        "NARRATIVE ORDER. Reconstruct the sequence of events the original narrative itself "
+        "tells: what happens in the story, and in what order. One sequence across every source "
+        "text that narrates the story, not the order of any one text, and not the order the texts "
+        "were written in. Where the story is told in more than one source text (parallel "
+        "tellings, an episode retold in another book of the same narrative), align the passages "
+        "that narrate the same occurrence.\n\n"
+        "SCOPE. Only what happens within the narrative. Leave out, because other kinds of "
+        "research cover them: who descended from whom (Genealogy); how the story, its texts or "
+        "its customs came to be (Origins); similar stories in other cultures or traditions "
+        "(Parallels); how its wording differs between versions (Translations); the bodies that "
+        "later formed around it (Establishment); what it means, symbolically, theologically or "
+        "otherwise (Interpretations); whether it happened, and what archaeology or historians "
+        "say (a Chronology read through the Evidence); and later traditions, legends and "
+        "retellings that are not part of the original source texts.\n\n"
+        "WHAT COUNTS AS AN EVENT. Each entry is one distinct occurrence the narrative tells: "
+        "something that happens at one point in the story, such as an action, a journey, a "
+        "meeting, a speech given, a birth or a death. Never a theme, a concept, a teaching "
+        "summarized apart from when it is given, a description of a person or place, background "
+        "to the story, or a group of related episodes gathered under one heading. Two passages "
+        "that narrate the same occurrence are one entry; occurrences that only resemble each "
+        "other, share a theme or use similar words are separate entries.\n\n"
+        "ORDER. Place each event by the temporal relationships the source texts themselves "
+        "establish: what each text tells before and after it, and any wording that fixes its "
+        "time (a beginning, \"after these things\", \"the next day\", a feast, a season, a reign, an "
+        "age). Where the texts place an event differently, place it where the texts together most "
+        "clearly put it and say in \"conflicts\" which text places it elsewhere. Where the texts "
+        "do not establish its place, put it where the narrative's own flow suggests and say in "
+        "\"placement\" that its position is uncertain and why. In \"placement\" say what puts each "
+        "event at this point rather than earlier or later, citing the texts.\n\n"
+        "DATES. A date belongs to the event itself: the time the source texts give for it, or a "
+        "date established for that occurrence specifically. Never the date a text was written, "
+        "the span of a person's life or an era, or a date borrowed from a neighboring event. "
+        "Leave it empty when nothing supports a date for this event.\n\n"
+        "TELL IT AS THE NARRATIVE TELLS IT. Describe what happens as the source texts narrate "
+        "it, objectively and in plain words: no theological or symbolic interpretation, no "
+        "judgment of whether it happened, and no historical evidence for or against it."
     ),
     "historical": (
         "BY DATE. Order the entries by historical date, oldest first. For each event, bring "
@@ -409,12 +431,63 @@ _CHRONOLOGY_CORRELATION = _correlation(
     "The result is one timeline of the subject, not a list per source.",
 )
 
+# A Narrative Order correlates only the texts that narrate the story: the broad search
+# above (every tradition, record, excavation and scholarly treatment) pulled genealogy,
+# parallels, readings and later tradition into what is meant to be the story itself.
+_NARRATIVE_CORRELATION = (
+    "CORRELATE ACROSS SOURCES. Search every source text that narrates this story, and only "
+    "those: each telling of it is one witness. A source belongs here only when it narrates "
+    "part of the same story or the same occurrence; a text, tradition or study that is about "
+    "the story without telling it is not a witness. Where several texts narrate the same "
+    "occurrence, merge them into ONE entry that names every one of them in \"sources\", rather "
+    "than one entry per text. The result is one timeline of the story, not a list per source. "
+    "In \"agreement\" say whether the texts agree, differ in detail, conflict, or rest on a "
+    "single source; in \"conflicts\" say exactly where they disagree (order, time, names, "
+    "numbers, details) and which text says which. Never settle a conflict silently by "
+    "following one text, and never drop an event because only one text tells it: mark it a "
+    "single source."
+)
+
+# What a chronology reports, by its order. A Narrative Order tells the story and nothing
+# about whether it happened; the date orders weigh the account against the record.
+_CHRONOLOGY_REPORT = {
+    "narrative": (
+        "Report only the events the source texts narrate. What later readers made of them "
+        "belongs to Interpretations, and whether they happened belongs to the Evidence: both "
+        "are left out."
+    ),
+    "other": (
+        "Report the events the accounts themselves tell, not what later readers made of them: "
+        "symbolic, allegorical and other readings of the account belong to Interpretations and "
+        "are left out. Do not present a traditional account as historical fact, and do not "
+        "dismiss it. Where the historical record contradicts an event, say so in that entry."
+    ),
+}
+
+# The template's field guidance where a Narrative Order needs its own: worded for any story.
+_NARRATIVE_FIELDS = {
+    "stage": "Its place in the sequence, e.g. 1, Part 3, Book 2 chapter 4",
+    "date": "The date of this event itself, as the source texts give it or as established for it; otherwise empty",
+    "sources": "Every passage that narrates this event, across all the texts that tell the story, e.g. Book 2, chapter 4; Book 5, chapter 1",
+    "origin": "Which source text or texts tell it",
+    "authorship": "Whose telling this is",
+    "significance": "What happens at this point, as the narrative tells it, without interpretation or historical judgment",
+}
+_DATED_FIELDS = {
+    "stage": "Its place in the sequence, e.g. 1, Stage 3, Exodus 14",
+    "date": "Historical date or range where one is known, e.g. c. 1200 BCE, 1066 CE; otherwise empty",
+    "sources": "Every passage and source that tells or dates this event, across all books and accounts, e.g. 2 Samuel 5:1-5; 1 Chronicles 11:1-3",
+    "origin": "Where this account comes from",
+    "authorship": "Whose account this is",
+    "significance": "What happens at this point, and why it matters to the whole",
+}
+
 
 # A Narrative Order's position is itself a claim, so each entry says what fixes it there
 # (shown as "Why here"). A date sort needs no such field: the date is the reason.
 _PLACEMENT_FIELD = (
-    '\n    "placement": "What in the accounts puts this event here rather than earlier or later, '
-    'e.g. the account opens with it, before any dated event; or the text says it came three days after the last",'
+    '\n    "placement": "What in the source texts puts this event here rather than earlier or later, '
+    'e.g. the narrative opens with it; or the text says it came three days after the last; or that the texts do not fix its place",'
 )
 
 
@@ -424,7 +497,11 @@ def chronology_prompt(title: str, context: Optional[str], spec: ResearchSpec) ->
     label, description = CHRONOLOGY_PERSPECTIVES[lens]
     sequence = spec.sequence if spec.sequence in _SEQUENCE_RULES else "historical"
     subject = _subject(title, context)
-    placement = _PLACEMENT_FIELD if sequence == "narrative" else ""
+    narrative = sequence == "narrative"
+    placement = _PLACEMENT_FIELD if narrative else ""
+    correlation = _NARRATIVE_CORRELATION if narrative else _CHRONOLOGY_CORRELATION
+    report = _CHRONOLOGY_REPORT["narrative" if narrative else "other"]
+    field = _NARRATIVE_FIELDS if narrative else _DATED_FIELDS
 
     return f"""\
 Using live web search, build the chronology of {subject} as read through this perspective:
@@ -433,9 +510,9 @@ Using live web search, build the chronology of {subject} as read through this pe
 
 {_SEQUENCE_RULES[sequence]}
 
-{_CHRONOLOGY_CORRELATION}
+{correlation}
 
-Report the events the accounts themselves tell, not what later readers made of them: symbolic, allegorical and other readings of the account belong to Interpretations and are left out. Do not present a traditional account as historical fact, and do not dismiss it. Where the historical record contradicts an event, say so in that entry.
+{report}
 
 The goal is a large, complete, ordered list with rich detail, not a brief summary. Include every stage or event the research supports.
 
@@ -444,13 +521,13 @@ Return the result as a JSON array and nothing else, one object per entry, in the
 [
   {{
     "title": "What happens at this point, named briefly",
-    "stage": "Its place in the sequence, e.g. 1, Stage 3, Exodus 14",
-    "date": "Historical date or range where one is known, e.g. c. 1200 BCE, 1066 CE; otherwise empty",
+    "stage": "{field['stage']}",
+    "date": "{field['date']}",
     "certainty": "established, approximate, disputed or traditional",{placement}
-{_source_fields("Every passage and source that tells or dates this event, across all books and accounts, e.g. 2 Samuel 5:1-5; 1 Chronicles 11:1-3")}
-    "origin": "Where this account comes from",
-    "authorship": "Whose account this is",
-    "significance": "What happens at this point, and why it matters to the whole",
+{_source_fields(field['sources'])}
+    "origin": "{field['origin']}",
+    "authorship": "{field['authorship']}",
+    "significance": "{field['significance']}",
     "is_collection": false
   }}
 ]
