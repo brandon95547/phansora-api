@@ -22,10 +22,14 @@ from phansora.shared.ai.research import GroundedAnswer
 class Client:
     def __init__(self, items):
         self.searches = []
+        self.shaped = []
         self._text = json.dumps(items)
 
-    def reason_json(self, prompt, use_reasoning_model=False):  # pragma: no cover
-        raise AssertionError("a trace makes no JSON call")
+    def reason_json(self, prompt, use_reasoning_model=False):
+        # Only a Narrative chronology shapes its search notes into JSON (pipeline/narrative).
+        assert "THE NOTES:" in prompt, "only a narrative's notes are shaped"
+        self.shaped.append(prompt)
+        return {"events": json.loads(self._text)}
 
     def grounded_search(self, prompt):
         self.searches.append(prompt)

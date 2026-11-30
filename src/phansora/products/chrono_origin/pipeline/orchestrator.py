@@ -676,17 +676,16 @@ class TraceOrchestrator:
         # to allocate badly. RESEARCH_PROMPT asks for descent first and evidence about
         # the subject second, in one answer.
         # A Narrative chronology is the exception: one answer cannot hold a whole story
-        # at one level of detail, so it is outlined and researched part by part (see
-        # narrative). When the story cannot be outlined, it falls through to one call.
+        # at one level of detail, so it is outlined and researched part by part, each
+        # part searched in prose and shaped into JSON by a second call (see narrative).
         by_part = None
         if narrative.is_narrative(req.research):
             by_part = narrative.research(
-                self._search_prompts_one, req.title, req.context, req.research,
+                self._search_prompts_one, self._shape_json, req.title, req.context, req.research,
                 workers=self.settings.chrono_narrative_workers,
                 max_parts=self.settings.chrono_narrative_max_parts,
                 progress=progress,
             )
-        if by_part is not None:
             part_items, answers = by_part
         else:
             progress(15, "Searching")
@@ -810,6 +809,10 @@ class TraceOrchestrator:
         except Exception as exc:  # noqa: BLE001
             logger.warning("Search failed: %s", exc)
             return GroundedAnswer(text="", citations=[], queries=[])
+
+    def _shape_json(self, prompt: str) -> Dict[str, Any]:
+        """A call with no search that answers in JSON: formatting work, so the plain model."""
+        return self.client.reason_json(prompt, use_reasoning_model=False)
 
     # --------------------------------------------------------------- response
     def _build_list_response(

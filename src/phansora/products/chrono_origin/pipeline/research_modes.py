@@ -526,20 +526,25 @@ _PLACEMENT_FIELD = (
 )
 
 
-def chronology_prompt(title: str, context: Optional[str], spec: ResearchSpec) -> str:
-    # One timeline, read through one lens (ResearchSpec allows a chronology one).
+def _chronology_parts(spec: ResearchSpec) -> tuple:
     lens = next((p for p in spec.perspectives if p in CHRONOLOGY_PERSPECTIVES), "historical")
-    label, description = CHRONOLOGY_PERSPECTIVES[lens]
     sequence = spec.sequence if spec.sequence in _SEQUENCE_RULES else "historical"
-    subject = _subject(title, context)
-    narrative = sequence == "narrative"
-    placement = _PASSAGE_FIELD + _PLACEMENT_FIELD if narrative else ""
+    return lens, sequence, sequence == "narrative"
+
+
+def chronology_research(title: str, context: Optional[str], spec: ResearchSpec) -> str:
+    """What to research and by which rules: the chronology prompt without its JSON template.
+
+    Sent on its own to a grounded call that answers in prose, because a search prompt that
+    asks for JSON is answered from memory instead of searched (gemini_research)."""
+    # One timeline, read through one lens (ResearchSpec allows a chronology one).
+    lens, sequence, narrative = _chronology_parts(spec)
+    label, description = CHRONOLOGY_PERSPECTIVES[lens]
     correlation = _NARRATIVE_CORRELATION if narrative else _CHRONOLOGY_CORRELATION
     report = _CHRONOLOGY_REPORT["narrative" if narrative else "other"]
-    field = _NARRATIVE_FIELDS if narrative else _DATED_FIELDS
 
     return f"""\
-Using live web search, build the chronology of {subject} as read through this perspective:
+Using live web search, build the chronology of {_subject(title, context)} as read through this perspective:
 
 * {label}: {description}
 
@@ -549,8 +554,16 @@ Using live web search, build the chronology of {subject} as read through this pe
 
 {report}
 
-The goal is a large, complete, ordered list with rich detail, not a brief summary. Include every stage or event the research supports.
+The goal is a large, complete, ordered list with rich detail, not a brief summary. Include every stage or event the research supports."""
 
+
+def chronology_template(spec: ResearchSpec) -> str:
+    """The JSON a chronology's entries are returned in."""
+    _, _, narrative = _chronology_parts(spec)
+    placement = _PASSAGE_FIELD + _PLACEMENT_FIELD if narrative else ""
+    field = _NARRATIVE_FIELDS if narrative else _DATED_FIELDS
+
+    return f"""\
 Return the result as a JSON array and nothing else, one object per entry, in the order described above:
 
 [
@@ -568,6 +581,10 @@ Return the result as a JSON array and nothing else, one object per entry, in the
 ]
 
 {_JSON_RULES}"""
+
+
+def chronology_prompt(title: str, context: Optional[str], spec: ResearchSpec) -> str:
+    return f"{chronology_research(title, context, spec)}\n\n{chronology_template(spec)}"
 
 
 # ------------------------------------------------------------------- interpretations
