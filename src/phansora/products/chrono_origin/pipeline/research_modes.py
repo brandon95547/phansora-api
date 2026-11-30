@@ -367,165 +367,39 @@ def origins_addendum(title: str, spec: Optional[ResearchSpec]) -> str:
 
 
 # ---------------------------------------------------------------------- chronology
-_SEQUENCE_RULES = {
+# What a chronology covers, by its order: the one line of the prompt that differs.
+_CHRONOLOGY_ORDER = {
     "narrative": (
-        "NARRATIVE ORDER. Reconstruct the sequence of events the original narrative itself "
-        "tells: what happens in the story, and in what order. One sequence across every source "
-        "text that narrates the story, not the order of any one text, and not the order the texts "
-        "were written in. Where the story is told in more than one source text (parallel "
-        "tellings, an episode retold in another book of the same narrative), align the passages "
-        "that narrate the same occurrence.\n\n"
-        "SCOPE. Only what happens within the narrative. Leave out, because other kinds of "
-        "research cover them: who descended from whom (Genealogy); how the story, its texts or "
-        "its customs came to be (Origins); similar stories in other cultures or traditions "
-        "(Parallels); how its wording differs between versions (Translations); the bodies that "
-        "later formed around it (Establishment); what it means, symbolically, theologically or "
-        "otherwise (Interpretations); whether it happened, and what archaeology or historians "
-        "say (a Chronology read through the Evidence); and later traditions, legends and "
-        "retellings that are not part of the original source texts.\n\n"
-        "WHAT COUNTS AS AN EVENT. Each entry is one distinct occurrence the narrative tells: "
-        "something that happens at one point in the story, such as an action, a journey, a "
-        "meeting, a speech given, a birth or a death. Never a theme, a concept, a teaching "
-        "summarized apart from when it is given, a description of a person or place, background "
-        "to the story, or a group of related episodes gathered under one heading. Two passages "
-        "that narrate the same occurrence are one entry; occurrences that only resemble each "
-        "other, share a theme or use similar words are separate entries.\n\n"
-        "NOT EVERY PASSAGE IS AN EVENT. A source text also holds passages that narrate no "
-        "occurrence, and they are left out even though they stand inside the narrative: a "
-        "prologue, preface, dedication or invocation; a statement of who or what someone or "
-        "something is, or of how things stood before the story begins; a genealogy, list of "
-        "names, census or catalogue; a description of a place, a people or a custom; a law, "
-        "hymn, poem or teaching set down apart from any occasion; and the narrator's own "
-        "commentary or summary. Where such words are spoken, sung, read out or written at a "
-        "point in the story, the occasion is the event, told in one entry.\n\n"
-        "ONE OCCURRENCE PER ENTRY. A single passage often narrates several occurrences. Give "
-        "each its own entry wherever the narrative moves to another time, another place or "
-        "another set of people, and wherever it marks time passing (\"after eight days\", "
-        "\"the next morning\", \"when the time came\", \"years later\"). What the narrative tells "
-        "as happening at once, in one place, among the same people, is one entry. Merge only "
-        "the tellings of the same occurrence in different texts; never gather the occurrences "
-        "of one passage into one entry because they share a chapter, a person or a theme.\n\n"
-        "TRANSITIONS ARE EVENTS. Include what carries the story from one event to the next: "
-        "journeys, departures and arrivals, a summons, an order or decree that sets people "
-        "moving, a change of home, and any passing of time the narrative marks. An occurrence "
-        "that explains why the story is where it is next belongs in the sequence; it is not "
-        "background.\n\n"
-        "THE SAME DETAIL THROUGHOUT. Work through each source text from its first passage to "
-        "its last and give every occurrence it narrates an entry, merged with the same "
-        "occurrence in the other texts. Keep one level of detail from the first entry to the "
-        "last: the opening and the ending are no more summarized than the middle. Before "
-        "answering, check the list against the texts: every occurrence they narrate has an "
-        "entry, and no entry holds two. When the story is long, keep each description short "
-        "rather than leaving events out or combining them: the story sets the number of "
-        "entries, not the length of the answer.\n\n"
-        "ORDER. Place each event by the temporal relationships the source texts themselves "
-        "establish: what each text tells before and after it, and any wording that fixes its "
-        "time (a beginning, \"after these things\", \"the next day\", a feast, a season, a reign, an "
-        "age). Where the texts place an event differently, or do not fix its place, put it where "
-        "the texts together most clearly put it, or where the narrative's own flow suggests.\n\n"
-        "DATES. A date belongs to the event itself: the time the source texts give for it, or a "
-        "date established for that occurrence specifically. Never the date a text was written, "
-        "the span of a person's life or an era, or a date borrowed from a neighboring event. "
-        "Leave it empty when nothing supports a date for this event.\n\n"
-        "TELL IT AS THE NARRATIVE TELLS IT. Describe what happens as the source texts narrate "
-        "it, objectively and in plain words: no theological or symbolic interpretation, no "
-        "judgment of whether it happened, and no historical evidence for or against it."
+        "the events of the story, in the order they occur within the narrative, rather than "
+        "the order in which individual sources present them, across every text that tells it"
     ),
-    "historical": (
-        "BY DATE. Order the entries by historical date, oldest first. For each event, bring "
-        "together every kind of evidence that bears on it (texts, inscriptions, records, "
-        "archaeology, dating methods) and give the date where that evidence converges, written "
-        "with c. or as a range where it is uncertain."
-    ),
-    "developmental": (
-        "DEVELOPMENTAL ORDER. Trace how the subject (an idea, system, institution, technology "
-        "or whatever else it is) evolved over time: its earliest form, then each stage at which "
-        "it changed, through to its present or final form, oldest first. Each entry is one stage "
-        "of that development, not every event that involved the subject; its description says "
-        "what changed from the stage before. Where branches or rival forms developed side by "
-        "side, give each its own entry. Date each stage where the evidence allows."
-    ),
+    "historical": "the events of its history, in order of their historical date, oldest first",
+    "developmental": "how it developed over time, from its earliest form to its latest",
 }
 
+# Kept short on purpose. A chronology needs only enough to place each event on the
+# timeline, a title, a date where there is one and a sentence; Expand is for the rest. It
+# grew to over a thousand words of rules patching symptoms whose causes lay elsewhere: a
+# search prompt that asked for JSON was answered from memory instead of searched
+# (gemini_research), and twelve fields per event did not fit a whole story in one answer.
+# So it asks for plain lines, which dated_list reads, and no JSON.
+_CHRONOLOGY_PROMPT = """\
+Using web search, build a complete chronology of {subject}: {order}.
 
-# A chronology searches widely; a Narrative Order only the texts that tell the story,
-# because the wide search pulled genealogy, parallels, readings and later tradition into
-# what is meant to be the story itself. Either way an event several sources record is one
-# line: the result is one timeline, not a list per source.
-_CHRONOLOGY_SOURCES = {
-    "narrative": (
-        "SOURCES. Search every source text that narrates this story, and only those: a text, "
-        "tradition or study that is about the story without telling it is not a source. Where "
-        "several texts narrate the same occurrence, it is one line. The result is one timeline "
-        "of the story, not a list per source, and an event only one text tells is kept."
-    ),
-    "other": (
-        "SOURCES. Search every relevant source: each text, version, tradition, record, "
-        "inscription, excavation and scholarly treatment that bears on the subject. Where "
-        "several record the same event, it is one line. The result is one timeline of the "
-        "subject, not a list per source, and an event only one source records is kept."
-    ),
-}
+List every event from the first to the last. Each line is one event: give separate occurrences their own lines, include journeys and turning points, and leave out background, genealogies and commentary. Keep the same level of detail from beginning to end.
 
-# What a chronology reports, by its order. A Narrative Order tells the story and nothing
-# about whether it happened; the date orders weigh the account against the record.
-_CHRONOLOGY_REPORT = {
-    "narrative": (
-        "Report only the events the source texts narrate. What later readers made of them "
-        "belongs to Interpretations, and whether they happened belongs to the Evidence: both "
-        "are left out."
-    ),
-    "other": (
-        "Report the events the accounts themselves tell, not what later readers made of them: "
-        "symbolic, allegorical and other readings of the account belong to Interpretations and "
-        "are left out. Do not present a traditional account as historical fact, and do not "
-        "dismiss it."
-    ),
-}
+Before returning the chronology, systematically review every relevant source for omitted events, duplicate occurrences, incorrectly combined events, and chronological contradictions.
 
-_CHRONOLOGY_DATE = {
-    "narrative": "the date of this event itself, as the source texts give it or as established for it",
-    "other": "its historical date or range, e.g. c. 1200 BCE, 1066 CE",
-}
+Answer with one line per event and nothing else:
 
-# A chronology is a list of what happened, each line just enough to place on the timeline:
-# a title, a date where there is one, and a sentence. Everything else about an event is
-# what Expand is for. It is asked for as plain lines, never JSON: a search prompt that asks
-# for JSON is answered from memory instead of searched (gemini_research), and three short
-# fields let a whole story fit in one answer at one level of detail. dated_list reads it.
-_CHRONOLOGY_LIST = """\
-Return the chronology as a numbered list in plain text, one line per event, in the order described above:
+1. Title | Date | One-sentence description
 
-1. Title | Date | Description
-
-* Title: what happens, named briefly.
-* Date: {date}. Leave it empty, with nothing between the bars, when nothing supports a date for this event.
-* Description: what happens, in one short sentence of no more than about 25 words.
-
-Nothing before or after the list: no headings, no notes, no JSON."""
+Leave the date empty when the sources give none."""
 
 
 def chronology_prompt(title: str, context: Optional[str], spec: ResearchSpec) -> str:
-    # One timeline, read through one lens (ResearchSpec allows a chronology one).
-    lens = next((p for p in spec.perspectives if p in CHRONOLOGY_PERSPECTIVES), "historical")
-    label, description = CHRONOLOGY_PERSPECTIVES[lens]
-    sequence = spec.sequence if spec.sequence in _SEQUENCE_RULES else "historical"
-    which = "narrative" if sequence == "narrative" else "other"
-
-    return f"""\
-Using live web search, build the chronology of {_subject(title, context)} as read through this perspective:
-
-* {label}: {description}
-
-{_SEQUENCE_RULES[sequence]}
-
-{_CHRONOLOGY_SOURCES[which]}
-
-{_CHRONOLOGY_REPORT[which]}
-
-The goal is a complete chronology from the first event to the last, at one level of detail throughout, not a brief summary. Include every event the research supports.
-
-{_CHRONOLOGY_LIST.format(date=_CHRONOLOGY_DATE[which])}"""
+    sequence = spec.sequence if spec.sequence in _CHRONOLOGY_ORDER else "historical"
+    return _CHRONOLOGY_PROMPT.format(subject=_subject(title, context), order=_CHRONOLOGY_ORDER[sequence])
 
 
 def continuation_prompt(prompt: str, last_title: str) -> str:

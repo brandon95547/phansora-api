@@ -75,7 +75,7 @@ class TestEachKindAsksItsOwnQuestion:
         assert "Textual:" in prompt
 
     @pytest.mark.parametrize("kind,marker", [
-        ("chronology", "build the chronology of"),
+        ("chronology", "build a complete chronology of"),
         ("genealogy", "trace the genealogy of"),
         ("interpretations", "has been read through this interpretation"),
         ("parallels", "find the parallels to"),
@@ -115,15 +115,6 @@ class TestEveryKindCorrelatesItsSources:
         for field in ('"sources"', '"agreement"', '"conflicts"'):
             assert field in prompt, (research["kind"], field)
 
-    def test_a_chronology_lists_each_event_once_across_its_sources(self):
-        for seq, unified in (("narrative", "one timeline of the story, not a list per source"),
-                             ("historical", "one timeline of the subject, not a list per source")):
-            prompt = rm.chronology_prompt("X", None, ResearchSpec(
-                kind="chronology", perspectives=["narrative"], sequence=seq))
-            assert unified in prompt and "it is one line" in prompt
-            # Its lines carry no source fields: those are what Expand is for.
-            assert '"sources"' not in prompt and '"agreement"' not in prompt
-
     def test_a_plain_trace_is_left_as_it_was(self, run):
         _, client = run(TWO)
         assert "CORRELATE ACROSS SOURCES" not in client.searches[0]
@@ -141,23 +132,33 @@ class TestEveryKindCorrelatesItsSources:
 
 
 class TestChronology:
-    def test_each_sequence_is_its_own_instruction(self):
+    def test_each_order_asks_for_its_own_sequence(self):
         spec = lambda seq: ResearchSpec(kind="chronology", perspectives=["historical"], sequence=seq)
-        assert "NARRATIVE ORDER" in rm.chronology_prompt("X", None, spec("narrative"))
         narrative = rm.chronology_prompt("X", None, spec("narrative"))
-        assert "Reconstruct the sequence of events the original narrative itself tells" in narrative
-        assert "align the passages that narrate the same occurrence" in narrative
-        assert "where that evidence converges" in rm.chronology_prompt("X", None, spec("historical"))
-        assert "with c. or as a range" in rm.chronology_prompt("X", None, spec("historical"))
-        developmental = rm.chronology_prompt("X", None, spec("developmental"))
-        assert "how the subject" in developmental and "evolved over time" in developmental
-        assert "what changed from the stage before" in developmental
-        # Dated stages, so the board sorts them by date and asks for no placement.
+        # The order events occur in, not the order a source happens to tell them.
+        assert "in the order they occur within the narrative" in narrative
+        assert "rather than the order in which individual sources present them" in narrative
+        assert "oldest first" in rm.chronology_prompt("X", None, spec("historical"))
+        assert "from its earliest form to its latest" in rm.chronology_prompt("X", None, spec("developmental"))
+        assert rm.ordering_for(spec("narrative")) == "given"
         assert rm.ordering_for(spec("developmental")) == "date"
-        assert '"placement"' not in developmental
         # The order of an interpretation's own stages left with it.
         with pytest.raises(ValidationError):
             spec("symbolic")
+
+    def test_a_chronology_is_short_complete_and_checked(self):
+        """One event per line, first to last, at one level of detail, reviewed against the
+        sources before it is returned; and short, worded for any subject."""
+        for seq in ("narrative", "historical", "developmental"):
+            prompt = rm.chronology_prompt("X", None, ResearchSpec(
+                kind="chronology", perspectives=["narrative"], sequence=seq))
+            assert "List every event from the first to the last" in prompt
+            assert "give separate occurrences their own lines" in prompt
+            assert "Keep the same level of detail from beginning to end" in prompt
+            assert "systematically review every relevant source for omitted events" in prompt
+            assert len(prompt.split()) < 200
+            for word in ("Jesus", "Gospel", "Bethlehem", "Samuel", "Exodus"):
+                assert word not in prompt
 
     def test_a_chronology_is_a_slim_list_in_plain_lines(self):
         """A title, a date where there is one, and a sentence: enough to place an event on
@@ -165,11 +166,9 @@ class TestChronology:
         for seq in ("narrative", "historical", "developmental"):
             prompt = rm.chronology_prompt("X", None, ResearchSpec(
                 kind="chronology", perspectives=["narrative"], sequence=seq))
-            assert "1. Title | Date | Description" in prompt
-            assert "no more than about 25 words" in prompt
-            assert "no JSON" in prompt and "JSON array" not in prompt
-            for key in ("title", "date", "placement", "passage", "certainty", "sources", "significance"):
-                assert f'"{key}":' not in prompt, (seq, key)
+            assert "1. Title | Date | One-sentence description" in prompt
+            assert "Leave the date empty when the sources give none" in prompt
+            assert "JSON" not in prompt and '"title":' not in prompt
 
     def test_the_lines_are_read_with_an_empty_date_kept_in_place(self):
         text = (
@@ -205,65 +204,6 @@ class TestChronology:
         assert 'stopped after the event "B"' in client.searches[1]
         assert [trace.origin.source_title] + [e.source_title for e in trace.timeline] == ["A", "B", "C"]
 
-    def test_a_narrative_order_keeps_to_the_story(self):
-        """Only what happens within the narrative, one occurrence per entry, told plainly."""
-        spec = lambda seq: ResearchSpec(kind="chronology", perspectives=["narrative"], sequence=seq)
-        narrative = rm.chronology_prompt("X", None, spec("narrative"))
-        # Every other kind's question is named and left out, as are later traditions.
-        for kind in ("Genealogy", "Origins", "Parallels", "Translations", "Establishment",
-                     "Interpretations", "Evidence"):
-            assert f"({kind})" in narrative or f"through the {kind})" in narrative, kind
-        assert "later traditions, legends and retellings" in narrative
-        # Only texts that tell the story are witnesses, merged only for the same occurrence.
-        assert "Search every source text that narrates this story, and only those" in narrative
-        assert "every relevant source" not in narrative and "excavation" not in narrative
-        assert "share a theme or use similar words are separate entries" in narrative
-        assert "Never a theme, a concept" in narrative
-        # A date is the event's own, or empty.
-        assert "Never the date a text was written" in narrative
-        assert "Leave it empty when nothing supports a date for this event" in narrative
-        # Told as the narrative tells it: no reading and no verdict on whether it happened.
-        assert "no theological or symbolic interpretation, no judgment of whether it happened" in narrative
-        assert "Do not present a traditional account as historical fact" not in narrative
-        assert "why it matters to the whole" not in narrative
-        # Worded for any story: no scripture in its examples.
-        assert "Samuel" not in narrative and "Exodus" not in narrative
-        assert "temporal relationships the source texts themselves establish" in narrative
-
-    def test_a_narrative_order_gives_every_occurrence_its_own_entry(self):
-        """Passages that narrate nothing are left out, a passage's several occurrences are
-        split, transitions are kept, and the detail holds from first entry to last."""
-        spec = lambda seq: ResearchSpec(kind="chronology", perspectives=["narrative"], sequence=seq)
-        narrative = rm.chronology_prompt("X", None, spec("narrative"))
-        assert "NOT EVERY PASSAGE IS AN EVENT" in narrative
-        for passage in ("prologue", "genealogy", "the narrator's own commentary"):
-            assert passage in narrative, passage
-        assert "the occasion is the event" in narrative
-        assert "another time, another place or another set of people" in narrative
-        assert "never gather the occurrences of one passage into one entry" in narrative
-        assert "TRANSITIONS ARE EVENTS" in narrative and "decree" in narrative
-        assert "no more summarized than the middle" in narrative
-        assert "rather than leaving events out or combining them" in narrative
-        # Worded for any story: none of this names one.
-        for word in ("Jesus", "Bethlehem", "Gospel", "Luke"):
-            assert word not in narrative, word
-        # The date orders keep their own rules.
-        assert "NOT EVERY PASSAGE IS AN EVENT" not in rm.chronology_prompt("X", None, spec("historical"))
-
-    def test_the_date_orders_keep_their_wider_search(self):
-        spec = lambda seq: ResearchSpec(kind="chronology", perspectives=["historical"], sequence=seq)
-        for seq in ("historical", "developmental"):
-            prompt = rm.chronology_prompt("X", None, spec(seq))
-            assert "Search every relevant source" in prompt
-            assert "Do not present a traditional account as historical fact" in prompt
-            assert "SCOPE. Only what happens within the narrative" not in prompt
-
-    def test_only_the_chosen_perspective_is_asked_for(self):
-        prompt = rm.chronology_prompt("X", None, ResearchSpec(
-            kind="chronology", perspectives=["narrative"]))
-        assert "Narrative:" in prompt
-        assert "Evidence:" not in prompt
-
     def test_earlier_versions_are_gone(self):
         # Older tellings of a story by other cultures are Parallels' to find.
         with pytest.raises(ValidationError):
@@ -290,13 +230,6 @@ class TestChronology:
         prompt = rm.chronology_prompt("X", None, ResearchSpec(
             kind="chronology", perspectives=["narrative"]))
         assert "INTERPRETATION" not in prompt and '"intent"' not in prompt
-
-    def test_a_chronology_tells_the_events_and_leaves_readings_to_interpretations(self):
-        prompt = rm.chronology_prompt("X", None, ResearchSpec(kind="chronology"))
-        assert "Report the events the accounts themselves tell" in prompt
-        assert "belong to Interpretations and are left out" in prompt
-        assert "Do not present a traditional account as historical fact" in prompt
-        assert "reading is" not in prompt and "Winter solstice" not in prompt
 
     def test_a_narrative_order_is_kept_as_given(self, run):
         items = [
