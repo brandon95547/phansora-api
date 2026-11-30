@@ -75,7 +75,7 @@ class TestEachKindAsksItsOwnQuestion:
         assert "Textual:" in prompt
 
     @pytest.mark.parametrize("kind,marker", [
-        ("chronology", "build a complete chronology of"),
+        ("chronology", "chronology of"),
         ("genealogy", "trace the genealogy of"),
         ("interpretations", "has been read through this interpretation"),
         ("parallels", "find the parallels to"),
@@ -135,9 +135,9 @@ class TestChronology:
     def test_each_order_asks_for_its_own_sequence(self):
         spec = lambda seq: ResearchSpec(kind="chronology", perspectives=["historical"], sequence=seq)
         narrative = rm.chronology_prompt("X", None, spec("narrative"))
-        # The order events occur in, not the order a source happens to tell them.
-        assert "in the order they occur within the narrative" in narrative
-        assert "rather than the order in which individual sources present them" in narrative
+        # The story's own order, one sequence drawn from every account.
+        assert "Base each grouping on what happens within the story" in narrative
+        assert "Correlate the original source accounts into one unified chronological sequence" in narrative
         assert "oldest first" in rm.chronology_prompt("X", None, spec("historical"))
         assert "from its earliest form to its latest" in rm.chronology_prompt("X", None, spec("developmental"))
         assert rm.ordering_for(spec("narrative")) == "given"
@@ -146,29 +146,33 @@ class TestChronology:
         with pytest.raises(ValidationError):
             spec("symbolic")
 
-    def test_a_chronology_is_short_complete_and_checked(self):
-        """One event per line, first to last, at one level of detail, reviewed against the
-        sources before it is returned; and short, worded for any subject."""
+    def test_a_chronology_asks_for_its_chapters_only(self):
+        """The first level of the story, its chapters, covering the whole of it: not every
+        event under them, which Expand is for. Short, and worded for any subject."""
         for seq in ("narrative", "historical", "developmental"):
             prompt = rm.chronology_prompt("X", None, ResearchSpec(
                 kind="chronology", perspectives=["narrative"], sequence=seq))
-            assert "List every event from the first to the last" in prompt
-            assert "give separate occurrences their own lines" in prompt
-            assert "Keep the same level of detail from beginning to end" in prompt
-            assert "systematically review every relevant source for omitted events" in prompt
+            assert "Organize the events into natural parent groupings" in prompt
+            assert "as though dividing the entire" in prompt and "into chapters" in prompt
+            assert "Ensure comprehensive coverage of the entire" in prompt
             assert len(prompt.split()) < 200
             for word in ("Jesus", "Gospel", "Bethlehem", "Samuel", "Exodus"):
                 assert word not in prompt
 
-    def test_a_chronology_is_a_slim_list_in_plain_lines(self):
-        """A title, a date where there is one, and a sentence: enough to place an event on
-        the timeline. Never JSON, which a search prompt answers from memory."""
+    def test_a_chronology_is_a_list_of_titles_and_dates(self):
+        """A title and a date where there is one: enough to place a chapter on the
+        timeline. Never JSON, which a search prompt answers from memory."""
         for seq in ("narrative", "historical", "developmental"):
             prompt = rm.chronology_prompt("X", None, ResearchSpec(
                 kind="chronology", perspectives=["narrative"], sequence=seq))
-            assert "1. Title | Date | One-sentence description" in prompt
+            assert "- Title | Date" in prompt
             assert "Leave the date empty when the sources give none" in prompt
             assert "JSON" not in prompt and '"title":' not in prompt
+
+    def test_the_bulleted_chapters_are_read(self):
+        items = parse_dated_list("- The Birth and Infancy | c. 6–4 BCE\n- Ministry in Galilee |\n- The Passion | c. 30 CE")
+        assert [i.title for i in items] == ["The Birth and Infancy", "Ministry in Galilee", "The Passion"]
+        assert items[1].date_text == "" and items[2].year == 30
 
     def test_the_lines_are_read_with_an_empty_date_kept_in_place(self):
         text = (
@@ -201,7 +205,7 @@ class TestChronology:
             self.searches.append(prompt), answers[len(self.searches) - 1])[1])
         trace, client = run([], research={"kind": "chronology", "sequence": "historical"})
         assert len(client.searches) == 2
-        assert 'stopped after the event "B"' in client.searches[1]
+        assert 'stopped after "B"' in client.searches[1]
         assert [trace.origin.source_title] + [e.source_title for e in trace.timeline] == ["A", "B", "C"]
 
     def test_earlier_versions_are_gone(self):

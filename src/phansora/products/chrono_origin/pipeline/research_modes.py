@@ -367,48 +367,63 @@ def origins_addendum(title: str, spec: Optional[ResearchSpec]) -> str:
 
 
 # ---------------------------------------------------------------------- chronology
-# What a chronology covers, by its order: the one line of the prompt that differs.
+# What differs between the orders: the kind of chronology, how the sources are brought
+# into one sequence, what the whole is called, what a grouping rests on, which turns stay
+# groups of their own, and how far the coverage runs.
 _CHRONOLOGY_ORDER = {
-    "narrative": (
-        "the events of the story, in the order they occur within the narrative, rather than "
-        "the order in which individual sources present them, across every text that tells it"
+    "narrative": dict(
+        kind="narrative",
+        sequence="Correlate the original source accounts into one unified chronological sequence.",
+        whole="story", basis="what happens within the story", turns="narrative transitions",
+        coverage="including all subsequent recorded events involving the subject",
     ),
-    "historical": "the events of its history, in order of their historical date, oldest first",
-    "developmental": "how it developed over time, from its earliest form to its latest",
+    "historical": dict(
+        kind="historical",
+        sequence="Correlate the historical sources into one unified sequence, ordered by date, oldest first.",
+        whole="history", basis="what happened and when", turns="historical turning points",
+        coverage="from its earliest recorded events to its latest",
+    ),
+    "developmental": dict(
+        kind="developmental",
+        sequence="Trace how it developed into one unified sequence, from its earliest form to its latest.",
+        whole="development", basis="how it changed at each stage", turns="changes of form",
+        coverage="from its earliest form to its latest",
+    ),
 }
 
-# Kept short on purpose. A chronology needs only enough to place each event on the
-# timeline, a title, a date where there is one and a sentence; Expand is for the rest. It
-# grew to over a thousand words of rules patching symptoms whose causes lay elsewhere: a
-# search prompt that asked for JSON was answered from memory instead of searched
-# (gemini_research), and twelve fields per event did not fit a whole story in one answer.
-# So it asks for plain lines, which dated_list reads, and no JSON.
+# The first level only: the story's chapters, not every event under them, which is what
+# Expand is for. Asking for every event drilled each part down to a different depth and
+# ran past the output cap; chapters cover the whole subject in one short answer. The
+# "- Title | Date" lines are what dated_list reads, and there is no JSON, which a search
+# prompt answers from memory instead of searching (gemini_research).
 _CHRONOLOGY_PROMPT = """\
-Using web search, build a complete chronology of {subject}: {order}.
+Conduct web research to establish the complete {kind} chronology of {subject}.
 
-List every event from the first to the last. Each line is one event: give separate occurrences their own lines, include journeys and turning points, and leave out background, genealogies and commentary. Keep the same level of detail from beginning to end.
+{sequence} Organize the events into natural parent groupings, as though dividing the entire {whole} into chapters.
 
-Before returning the chronology, systematically review every relevant source for omitted events, duplicate occurrences, incorrectly combined events, and chronological contradictions.
+Base each grouping on {basis}. Group closely related events under a common title while preserving significant {turns} as independent groups.
 
-Answer with one line per event and nothing else:
+Ensure comprehensive coverage of the entire {whole}, {coverage}.
 
-1. Title | Date | One-sentence description
+Return only a bulleted list of concise parent group titles in chronological order, each with its date or date range:
+
+- Title | Date
 
 Leave the date empty when the sources give none."""
 
 
 def chronology_prompt(title: str, context: Optional[str], spec: ResearchSpec) -> str:
     sequence = spec.sequence if spec.sequence in _CHRONOLOGY_ORDER else "historical"
-    return _CHRONOLOGY_PROMPT.format(subject=_subject(title, context), order=_CHRONOLOGY_ORDER[sequence])
+    return _CHRONOLOGY_PROMPT.format(subject=_subject(title, context), **_CHRONOLOGY_ORDER[sequence])
 
 
 def continuation_prompt(prompt: str, last_title: str) -> str:
     """The same request again, picking up after the last line an answer cut off at the
     output cap managed to give."""
     return (
-        f"{prompt}\n\nCONTINUE. An earlier answer to this request stopped after the event "
-        f'"{last_title}". Give the rest of the list, starting with the event after it and '
-        "running to the end, in the same format. Do not repeat the events before it."
+        f"{prompt}\n\nCONTINUE. An earlier answer to this request stopped after "
+        f'"{last_title}". Give the rest of the list, starting with the line after it and '
+        "running to the end, in the same format. Do not repeat the lines before it."
     )
 
 
