@@ -50,7 +50,7 @@ from phansora.shared.ai.research import GroundedAnswer, build_research_client
 from . import evidence as ev
 from . import source_policy as sp
 from .dated_list import SIGNIFICANCE_LABEL, parse_dated_list
-from . import narrative, research_modes
+from . import research_modes
 from .prompts import (
     RESEARCH_PROMPT,
     expand_extract,
@@ -675,21 +675,18 @@ class TraceOrchestrator:
         # The model now chooses and runs its own queries, so there are no slots left
         # to allocate badly. RESEARCH_PROMPT asks for descent first and evidence about
         # the subject second, in one answer.
-        # A Narrative chronology is the exception: one answer cannot hold a whole story
-        # at one level of detail, so it is outlined and researched part by part, each
-        # part searched in prose and shaped into JSON by a second call (see narrative).
-        by_part = None
-        if narrative.is_narrative(req.research):
-            by_part = narrative.research(
-                self._search_prompts_one, self._shape_json, req.title, req.context, req.research,
-                workers=self.settings.chrono_narrative_workers,
-                max_parts=self.settings.chrono_narrative_max_parts,
-                progress=progress,
-            )
-            part_items, answers = by_part
-        else:
-            progress(15, "Searching")
-            answers = self._search_prompts([research_prompt_for(req)])
+        progress(15, "Searching")
+        research_prompt = research_prompt_for(req)
+        answers = self._search_prompts([research_prompt])
+        # A chronology cut off at the output cap is asked once for the rest, from the last
+        # event it gave: the list is the product, and a timeline that stops halfway through
+        # looks complete. Once only, so a runaway answer cannot become a runaway bill.
+        if req.research is not None and req.research.kind == "chronology" and answers[0].truncated:
+            got = parse_dated_list(answers[0].text or "")
+            if got:
+                logger.warning("The chronology was cut off after %d events; asking for the rest.", len(got))
+                answers += self._search_prompts(
+                    [research_modes.continuation_prompt(research_prompt, got[-1].title)])
         # What the model actually searched for, reported back so the user sees the
         # real queries rather than a template we wrote.
         for answer in answers:
@@ -723,7 +720,7 @@ class TraceOrchestrator:
         # shorten a list it found long or drop an item it found odd. A parser does none
         # of that. See dated_list.
         progress(80, "Reading the list")
-        items = part_items if by_part is not None else parse_dated_list(text)
+        items = parse_dated_list(text)
         if len(items) < 2:
             raise RuntimeError(
                 "The research answer did not contain a readable list of dated items, so "
@@ -801,18 +798,6 @@ class TraceOrchestrator:
         for _, snap in results:
             usage.absorb(snap)
         return [answer for answer, _ in results]
-
-    def _search_prompts_one(self, prompt: str) -> GroundedAnswer:
-        """One grounded call; a failure is an empty answer, as in _search_prompts."""
-        try:
-            return self.client.grounded_search(prompt)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Search failed: %s", exc)
-            return GroundedAnswer(text="", citations=[], queries=[])
-
-    def _shape_json(self, prompt: str) -> Dict[str, Any]:
-        """A call with no search that answers in JSON: formatting work, so the plain model."""
-        return self.client.reason_json(prompt, use_reasoning_model=False)
 
     # --------------------------------------------------------------- response
     def _build_list_response(

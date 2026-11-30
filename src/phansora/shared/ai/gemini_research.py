@@ -430,8 +430,10 @@ class GeminiResearchClient:
             logger.warning("Gemini grounded search failed: %s", exc)
             return None, False
 
+        truncated = False
         for cand in data.get("candidates") or []:
             if (cand.get("finishReason") or "").upper() == "MAX_TOKENS":
+                truncated = True
                 # Said out loud, because the list is prose and a cut-off answer looks
                 # exactly like a short one: the timeline simply stops early, with
                 # nothing anywhere reporting that the rest was never delivered. Raise
@@ -445,7 +447,8 @@ class GeminiResearchClient:
         text = self._text_of(data)
         citations = self._citations_of(data)
         queries = self._queries_of(data)
-        answer = GroundedAnswer(text=text, citations=citations, queries=queries)
+        answer = GroundedAnswer(text=text, citations=citations, queries=queries,
+                                truncated=truncated)
 
         if not citations and not queries:
             # Nothing in the response says a search happened. Logged with the size of

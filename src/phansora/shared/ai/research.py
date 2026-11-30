@@ -20,6 +20,9 @@ class GroundedAnswer:
     text: str
     citations: List[Dict[str, str]] = field(default_factory=list)
     queries: List[str] = field(default_factory=list)
+    # The answer stopped at the output cap, so whatever list it holds is short. Set by the
+    # clients that can tell (gemini_research); False where a client cannot.
+    truncated: bool = False
 
 
 def build_research_client(provider: str | None = None):

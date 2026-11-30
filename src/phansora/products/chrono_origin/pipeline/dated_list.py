@@ -325,13 +325,21 @@ def _details(entry: dict) -> Tuple[Tuple[str, str], ...]:
 
 
 def _parse_line_items(text: str) -> List[DatedItem]:
-    """Every ``Title - Date`` line in ``text``, in the order the model gave them."""
+    """Every ``Title | Date | Description`` or ``Title - Date`` line in ``text``, in the
+    order the model gave them."""
     items: List[DatedItem] = []
     seen: set = set()
 
     for raw_line in (text or "").splitlines():
         line = _BOLD.sub("", _LEADING_MARK.sub("", raw_line)).strip()
         if not line:
+            continue
+
+        if "|" in line:
+            item = _barred_item(line)
+            if item is not None and item.title.casefold() not in seen:
+                seen.add(item.title.casefold())
+                items.append(item)
             continue
 
         split = _split_title_and_date(line)
@@ -362,6 +370,35 @@ def _parse_line_items(text: str) -> List[DatedItem]:
             )
         )
     return items
+
+
+# A header row a model adds to a list it lays out as a table, and its rule.
+_HEADER_TITLES = {"title", "event", "events", "name"}
+_RULE = re.compile(r"^[\s:|-]*$")
+
+
+def _barred_item(line: str) -> Optional[DatedItem]:
+    """``Title | Date | Description``, the chronology's line (research_modes). The date may
+    be empty: a narrative event the texts give no date for is still an event, kept in its
+    place. Bars at either end, as a markdown table has them, are read past."""
+    if _RULE.match(line):
+        return None
+    cells = [c.strip() for c in line.strip().strip("|").split("|")]
+    title = cells[0] if cells else ""
+    if not title or title.casefold() in _HEADER_TITLES:
+        return None
+    date_text = cells[1] if len(cells) > 1 else ""
+    description = " ".join(" | ".join(cells[2:]).split()) if len(cells) > 2 else ""
+    year, year_end, precision, era_label = parse_date(date_text) if date_text else (None, None, "unknown", None)
+    return DatedItem(
+        title=title,
+        year=year,
+        year_end=year_end,
+        precision=precision,
+        era_label=era_label,
+        details=((SIGNIFICANCE_LABEL, description),) if description else (),
+        date_text=date_text,
+    )
 
 
 def _split_title_and_date(line: str) -> Optional[Tuple[str, str]]:

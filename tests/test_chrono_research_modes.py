@@ -22,14 +22,10 @@ from phansora.shared.ai.research import GroundedAnswer
 class Client:
     def __init__(self, items):
         self.searches = []
-        self.shaped = []
         self._text = json.dumps(items)
 
-    def reason_json(self, prompt, use_reasoning_model=False):
-        # Only a Narrative chronology shapes its search notes into JSON (pipeline/narrative).
-        assert "THE NOTES:" in prompt, "only a narrative's notes are shaped"
-        self.shaped.append(prompt)
-        return {"events": json.loads(self._text)}
+    def reason_json(self, prompt, use_reasoning_model=False):  # pragma: no cover
+        raise AssertionError("a trace makes no JSON call")
 
     def grounded_search(self, prompt):
         self.searches.append(prompt)
@@ -104,8 +100,6 @@ class TestEveryKindCorrelatesItsSources:
     """One unified result per kind, not a list per source, with its agreement reported."""
 
     @pytest.mark.parametrize("research,unified", [
-        ({"kind": "chronology", "perspectives": ["narrative"], "sequence": "narrative"},
-         "one timeline of the story, not a list per source"),
         ({"kind": "genealogy", "focus": "families"}, "Build ONE tree"),
         ({"kind": "origins"}, "Reconstruct ONE path"),
         ({"kind": "interpretations", "focus": "numerical"}, "give each reading its own entry"),
@@ -115,12 +109,20 @@ class TestEveryKindCorrelatesItsSources:
     ])
     def test_each_kind_merges_its_sources_into_one_result(self, run, research, unified):
         _, client = run(TWO, research=research)
-        # The last search is the research itself: a narrative is outlined first.
-        prompt = client.searches[-1]
+        prompt = client.searches[0]
         assert "CORRELATE ACROSS SOURCES" in prompt
         assert unified in prompt
         for field in ('"sources"', '"agreement"', '"conflicts"'):
             assert field in prompt, (research["kind"], field)
+
+    def test_a_chronology_lists_each_event_once_across_its_sources(self):
+        for seq, unified in (("narrative", "one timeline of the story, not a list per source"),
+                             ("historical", "one timeline of the subject, not a list per source")):
+            prompt = rm.chronology_prompt("X", None, ResearchSpec(
+                kind="chronology", perspectives=["narrative"], sequence=seq))
+            assert unified in prompt and "it is one line" in prompt
+            # Its lines carry no source fields: those are what Expand is for.
+            assert '"sources"' not in prompt and '"agreement"' not in prompt
 
     def test_a_plain_trace_is_left_as_it_was(self, run):
         _, client = run(TWO)
@@ -146,7 +148,7 @@ class TestChronology:
         assert "Reconstruct the sequence of events the original narrative itself tells" in narrative
         assert "align the passages that narrate the same occurrence" in narrative
         assert "where that evidence converges" in rm.chronology_prompt("X", None, spec("historical"))
-        assert "Mark its uncertainty" in rm.chronology_prompt("X", None, spec("historical"))
+        assert "with c. or as a range" in rm.chronology_prompt("X", None, spec("historical"))
         developmental = rm.chronology_prompt("X", None, spec("developmental"))
         assert "how the subject" in developmental and "evolved over time" in developmental
         assert "what changed from the stage before" in developmental
@@ -157,22 +159,51 @@ class TestChronology:
         with pytest.raises(ValidationError):
             spec("symbolic")
 
-    def test_a_narrative_order_says_why_each_event_is_placed_where_it_is(self):
-        spec = lambda seq: ResearchSpec(kind="chronology", perspectives=["narrative"], sequence=seq)
-        narrative = rm.chronology_prompt("X", None, spec("narrative"))
-        assert '"placement"' in narrative
-        assert "rather than earlier or later" in narrative
-        assert "temporal relationships the source texts themselves establish" in narrative
-        assert "its position is uncertain and why" in narrative
-        # Worded for any story: no scripture in the example it is given.
-        template = narrative[narrative.index('"placement"'):]
-        assert "John" not in template.split("\n")[0]
-        # A date order needs no reason beyond the date.
-        assert '"placement"' not in rm.chronology_prompt("X", None, spec("historical"))
-        details = parse_dated_list(json.dumps([{
-            "title": "Prologue", "stage": "1", "placement": "The account opens with it",
-        }]))[0].details
-        assert ("Why here", "The account opens with it") in details
+    def test_a_chronology_is_a_slim_list_in_plain_lines(self):
+        """A title, a date where there is one, and a sentence: enough to place an event on
+        the timeline. Never JSON, which a search prompt answers from memory."""
+        for seq in ("narrative", "historical", "developmental"):
+            prompt = rm.chronology_prompt("X", None, ResearchSpec(
+                kind="chronology", perspectives=["narrative"], sequence=seq))
+            assert "1. Title | Date | Description" in prompt
+            assert "no more than about 25 words" in prompt
+            assert "no JSON" in prompt and "JSON array" not in prompt
+            for key in ("title", "date", "placement", "passage", "certainty", "sources", "significance"):
+                assert f'"{key}":' not in prompt, (seq, key)
+
+    def test_the_lines_are_read_with_an_empty_date_kept_in_place(self):
+        text = (
+            "Title | Date | Description\n|---|---|---|\n"
+            "1. The call | | A voice calls the hero from home.\n"
+            "2. **The crossing** | c. 1200 BCE | The hero crosses the river.\n"
+            "| The return | 1066 CE | The hero comes home. |\n"
+            "3. The call | | A repeat.\n"
+        )
+        items = parse_dated_list(text)
+        assert [i.title for i in items] == ["The call", "The crossing", "The return"]
+        assert items[0].year is None and items[0].date_text == ""
+        assert items[0].details == (("Significance", "A voice calls the hero from home."),)
+        assert items[1].year == -1200 and items[2].year == 1066
+
+    def test_a_narrative_card_says_what_happens_and_keeps_the_list_order(self, run, monkeypatch):
+        lines = "1. Later | c. 500 CE | First told.\n2. Earlier | | Then this.\n3. End | | Last."
+        monkeypatch.setattr(Client, "grounded_search", lambda self, prompt: (
+            self.searches.append(prompt), GroundedAnswer(text=lines, citations=[], queries=["q"]))[1])
+        trace, client = run([], research={"kind": "chronology", "perspectives": ["narrative"],
+                                          "sequence": "narrative"})
+        assert len(client.searches) == 1
+        assert [trace.origin.source_title] + [e.source_title for e in trace.timeline] == ["Later", "Earlier", "End"]
+        assert trace.origin.summary == "First told." and trace.timeline[0].claim == "Then this."
+
+    def test_a_chronology_cut_off_at_the_cap_is_asked_once_for_the_rest(self, run, monkeypatch):
+        answers = [GroundedAnswer(text="1. A | 1 CE | a\n2. B | 2 CE | b", truncated=True),
+                   GroundedAnswer(text="1. B | 2 CE | b\n2. C | 3 CE | c", truncated=True)]
+        monkeypatch.setattr(Client, "grounded_search", lambda self, prompt: (
+            self.searches.append(prompt), answers[len(self.searches) - 1])[1])
+        trace, client = run([], research={"kind": "chronology", "sequence": "historical"})
+        assert len(client.searches) == 2
+        assert 'stopped after the event "B"' in client.searches[1]
+        assert [trace.origin.source_title] + [e.source_title for e in trace.timeline] == ["A", "B", "C"]
 
     def test_a_narrative_order_keeps_to_the_story(self):
         """Only what happens within the narrative, one occurrence per entry, told plainly."""
@@ -197,10 +228,7 @@ class TestChronology:
         assert "why it matters to the whole" not in narrative
         # Worded for any story: no scripture in its examples.
         assert "Samuel" not in narrative and "Exodus" not in narrative
-        # The same JSON fields as every chronology.
-        for key in ("title", "stage", "date", "certainty", "placement", "sources", "agreement",
-                    "conflicts", "origin", "authorship", "significance", "is_collection"):
-            assert f'"{key}":' in narrative, key
+        assert "temporal relationships the source texts themselves establish" in narrative
 
     def test_a_narrative_order_gives_every_occurrence_its_own_entry(self):
         """Passages that narrate nothing are left out, a passage's several occurrences are
