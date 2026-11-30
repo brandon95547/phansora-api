@@ -197,6 +197,26 @@ class TestChronology:
                     "conflicts", "origin", "authorship", "significance", "is_collection"):
             assert f'"{key}":' in narrative, key
 
+    def test_a_narrative_order_gives_every_occurrence_its_own_entry(self):
+        """Passages that narrate nothing are left out, a passage's several occurrences are
+        split, transitions are kept, and the detail holds from first entry to last."""
+        spec = lambda seq: ResearchSpec(kind="chronology", perspectives=["narrative"], sequence=seq)
+        narrative = rm.chronology_prompt("X", None, spec("narrative"))
+        assert "NOT EVERY PASSAGE IS AN EVENT" in narrative
+        for passage in ("prologue", "genealogy", "the narrator's own commentary"):
+            assert passage in narrative, passage
+        assert "the occasion is the event" in narrative
+        assert "another time, another place or another set of people" in narrative
+        assert "never gather the occurrences of one passage into one entry" in narrative
+        assert "TRANSITIONS ARE EVENTS" in narrative and "decree" in narrative
+        assert "no more summarized than the middle" in narrative
+        assert "rather than leaving events out or combining them" in narrative
+        # Worded for any story: none of this names one.
+        for word in ("Jesus", "Bethlehem", "Gospel", "Luke"):
+            assert word not in narrative, word
+        # The date orders keep their own rules.
+        assert "NOT EVERY PASSAGE IS AN EVENT" not in rm.chronology_prompt("X", None, spec("historical"))
+
     def test_the_date_orders_keep_their_wider_search(self):
         spec = lambda seq: ResearchSpec(kind="chronology", perspectives=["historical"], sequence=seq)
         for seq in ("historical", "developmental"):
