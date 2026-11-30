@@ -111,7 +111,8 @@ class TestEveryKindCorrelatesItsSources:
     ])
     def test_each_kind_merges_its_sources_into_one_result(self, run, research, unified):
         _, client = run(TWO, research=research)
-        prompt = client.searches[0]
+        # The last search is the research itself: a narrative is outlined first.
+        prompt = client.searches[-1]
         assert "CORRELATE ACROSS SOURCES" in prompt
         assert unified in prompt
         for field in ('"sources"', '"agreement"', '"conflicts"'):

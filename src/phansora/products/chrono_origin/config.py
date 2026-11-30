@@ -29,6 +29,12 @@ class Settings(BaseSettings):
     # regardless — the Node proxy times out at 180s — but the worker is always returned.
     chrono_request_timeout_s: int = 420
 
+    # A Narrative chronology is outlined into parts, each researched in its own call
+    # (pipeline/narrative.py). How many run at once, and the most parts one story is split
+    # into: each part is a grounded call, so these bound a run's time and its search bill.
+    chrono_narrative_workers: int = 4
+    chrono_narrative_max_parts: int = 24
+
     # Cache
     chrono_cache_dir: str = "./data/chrono_origin/cache"
     # How long a cached trace stays servable. The product's own description is "real

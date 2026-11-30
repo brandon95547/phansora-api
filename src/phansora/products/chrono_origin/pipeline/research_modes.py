@@ -496,7 +496,7 @@ _CHRONOLOGY_REPORT = {
 _NARRATIVE_FIELDS = {
     "stage": "Its place in the sequence, e.g. 1, Part 3, Book 2 chapter 4",
     "date": "The date of this event itself, as the source texts give it or as established for it; otherwise empty",
-    "sources": "Every passage that narrates this event, across all the texts that tell the story, e.g. Book 2, chapter 4; Book 5, chapter 1",
+    "sources": "Each text that narrates this event, by name, e.g. The First Book; The Second Book",
     "origin": "Which source text or texts tell it",
     "authorship": "Whose telling this is",
     "significance": "What happens at this point, as the narrative tells it, without interpretation or historical judgment",
@@ -510,6 +510,13 @@ _DATED_FIELDS = {
     "significance": "What happens at this point, and why it matters to the whole",
 }
 
+
+# A Narrative Order's references, shown first on the card as "Passage": the exact place in
+# each text where the event is told, so it can be looked up.
+_PASSAGE_FIELD = (
+    '\n    "passage": "The exact reference of every passage that narrates this event, in each text\'s own '
+    'divisions (chapter and verse, book and line, part and section), e.g. Book 2, chapter 4, verses 1-12; Book 5, chapter 1, verses 3-9",'
+)
 
 # A Narrative Order's position is itself a claim, so each entry says what fixes it there
 # (shown as "Why here"). A date sort needs no such field: the date is the reason.
@@ -526,7 +533,7 @@ def chronology_prompt(title: str, context: Optional[str], spec: ResearchSpec) ->
     sequence = spec.sequence if spec.sequence in _SEQUENCE_RULES else "historical"
     subject = _subject(title, context)
     narrative = sequence == "narrative"
-    placement = _PLACEMENT_FIELD if narrative else ""
+    placement = _PASSAGE_FIELD + _PLACEMENT_FIELD if narrative else ""
     correlation = _NARRATIVE_CORRELATION if narrative else _CHRONOLOGY_CORRELATION
     report = _CHRONOLOGY_REPORT["narrative" if narrative else "other"]
     field = _NARRATIVE_FIELDS if narrative else _DATED_FIELDS
