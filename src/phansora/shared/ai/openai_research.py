@@ -118,7 +118,8 @@ class OpenAIResearchConfig:
     # if nothing is configured rather than falling back to a name that may be retired.
     search_model: str = ""
     reasoning_model: str = ""
-    # Reasoning effort: minimal | low | medium | high.
+    # Reasoning effort: none | low | medium | high on GPT-6 (none still searches);
+    # minimal | low | medium | high on GPT-5.
     reason_effort: str = "medium"
     light_effort: str = "low"
     search_effort: str = "low"
@@ -209,7 +210,10 @@ class OpenAIResearchClient:
                                 citations.append({"url": url, "title": getattr(ann, "title", "") or url})
 
         text = (getattr(resp, "output_text", "") or "").strip()
-        return GroundedAnswer(text=text, citations=citations, queries=queries)
+        # "incomplete" is the Responses API's answer stopped at max_output_tokens, which
+        # Chrono asks once more for the rest of.
+        truncated = getattr(resp, "status", None) == "incomplete"
+        return GroundedAnswer(text=text, citations=citations, queries=queries, truncated=truncated)
 
     # --------------------------------------------------------------- reasoning
     @retry(**_RETRY)

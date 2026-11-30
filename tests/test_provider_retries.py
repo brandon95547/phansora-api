@@ -306,3 +306,19 @@ def test_openai_leaves_retrying_to_one_layer(monkeypatch):
         api_key="k", base_url="", timeout_s=120,
     ))
     assert client._client.max_retries == 0
+
+
+def test_openai_says_when_an_answer_stopped_at_its_cap(monkeypatch):
+    """A Responses answer cut off at max_output_tokens comes back "incomplete"; Chrono
+    reads that as truncated and asks once for the rest."""
+    from phansora.shared.ai import openai_research as O
+
+    client = O.OpenAIResearchClient(SimpleNamespace(
+        api_key="k", base_url="", timeout_s=120, search_model="gpt-6-luna",
+        web_search_tool="web_search", search_effort="none", search_max_output_tokens=100,
+    ))
+    for status, cut in (("incomplete", True), ("completed", False)):
+        resp = SimpleNamespace(status=status, output=[], output_text="- A | 1 CE", usage=None)
+        monkeypatch.setattr(client._client.responses, "create", lambda r=resp, **kw: r)
+        answer = client.grounded_search("q")
+        assert answer.truncated is cut and answer.text == "- A | 1 CE"
