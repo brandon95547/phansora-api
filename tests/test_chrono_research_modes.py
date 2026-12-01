@@ -159,20 +159,24 @@ class TestChronology:
             for word in ("Jesus", "Gospel", "Bethlehem", "Samuel", "Exodus"):
                 assert word not in prompt
 
-    def test_a_chronology_is_a_list_of_titles_and_dates(self):
-        """A title and a date where there is one: enough to place a chapter on the
-        timeline. Never JSON, which a search prompt answers from memory."""
+    def test_a_chronology_is_a_list_of_titles_dates_and_descriptions(self):
+        """A title, a date where there is one, and a sentence for the details dialog:
+        enough to place a chapter on the timeline. Never JSON, which a search prompt
+        answers from memory."""
         for seq in ("narrative", "historical", "developmental"):
             prompt = rm.chronology_prompt("X", None, ResearchSpec(
                 kind="chronology", perspectives=["narrative"], sequence=seq))
-            assert "- Title | Date" in prompt
+            assert "- Title | Date | Brief description" in prompt
             assert "Leave the date empty when the sources give none" in prompt
             assert "JSON" not in prompt and '"title":' not in prompt
 
     def test_the_bulleted_chapters_are_read(self):
-        items = parse_dated_list("- The Birth and Infancy | c. 6–4 BCE\n- Ministry in Galilee |\n- The Passion | c. 30 CE")
+        items = parse_dated_list("- The Birth and Infancy | c. 6–4 BCE | Born in Bethlehem.\n"
+                                 "- Ministry in Galilee | | He teaches and heals.\n- The Passion | c. 30 CE |")
         assert [i.title for i in items] == ["The Birth and Infancy", "Ministry in Galilee", "The Passion"]
         assert items[1].date_text == "" and items[2].year == 30
+        assert items[0].details == (("Significance", "Born in Bethlehem."),)
+        assert items[1].details == (("Significance", "He teaches and heals."),)
 
     def test_the_lines_are_read_with_an_empty_date_kept_in_place(self):
         text = (

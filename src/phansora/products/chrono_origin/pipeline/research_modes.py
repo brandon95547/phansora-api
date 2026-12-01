@@ -394,8 +394,9 @@ _CHRONOLOGY_ORDER = {
 # The first level only: the story's chapters, not every event under them, which is what
 # Expand is for. Asking for every event drilled each part down to a different depth and
 # ran past the output cap; chapters cover the whole subject in one short answer. The
-# "- Title | Date" lines are what dated_list reads, and there is no JSON, which a search
-# prompt answers from memory instead of searching (gemini_research).
+# "- Title | Date | Description" lines are what dated_list reads (the description becomes
+# the card's summary in its details dialog), and there is no JSON, which a search prompt
+# answers from memory instead of searching (gemini_research).
 _CHRONOLOGY_PROMPT = """\
 Conduct web research to establish the complete {kind} chronology of {subject}.
 
@@ -405,9 +406,9 @@ Base each grouping on {basis}. Group closely related events under a common title
 
 Ensure comprehensive coverage of the entire {whole}, {coverage}.
 
-Return only a bulleted list of concise parent group titles in chronological order, each with its date or date range:
+Return only a bulleted list of concise parent group titles in chronological order, each with its date or date range and a one-sentence description of what happens in it:
 
-- Title | Date
+- Title | Date | Brief description
 
 Leave the date empty when the sources give none."""
 
