@@ -1140,3 +1140,34 @@ def lyric_alignment(
         "guessed": [t is None for t in times],
         "heard_ratio": ratio,
     }
+
+
+def transcribed_lyrics(
+    audio_path: str,
+    *,
+    language: Optional[str] = None,
+    total_duration_sec: Optional[float] = None,
+) -> Dict[str, Any]:
+    """The words on a music track with no saved lyrics, timed by reading the audio.
+
+    The transcript is the text, exactly as ``lyric_words`` writes it. Its timings are then
+    measured the way a saved sheet's are (``_measured``), with the transcript standing in
+    for the sheet: whisper's word boundaries are a by-product of decoding, and a caption
+    starts on its first word's. MEASURED on a 4:48 narration over a music bed (prod project
+    105, 800 words): against the aligner, whisper put caption starts anywhere from 0.58s
+    early to 0.20s late, median 0.12s early — a spread no constant lead can cover.
+
+    ``guessed`` stays true wherever whisper was unsure of the WORD, and also marks a line
+    the aligner could not find. Anything that stops the measurement keeps whisper's times.
+    """
+    heard = lyric_words(audio_path, language=language, total_duration_sec=total_duration_sec)
+    measured = _measured(
+        audio_path, heard["text"], heard["words"], total_duration_sec=total_duration_sec,
+    )
+    if measured is None:
+        return heard
+    return {
+        "text": heard["text"],
+        "words": measured["words"],
+        "guessed": [a or b for a, b in zip(heard["guessed"], measured["guessed"])],
+    }

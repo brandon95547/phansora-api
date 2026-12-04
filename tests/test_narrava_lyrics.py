@@ -648,3 +648,47 @@ def test_a_chorus_heard_cleanly_once_is_not_paired_with_the_wrong_copy(monkeypat
 
     out = _aligned(monkeypatch, sheet, _heard(*heard), total=60.0)
     assert out["heard_ratio"] > 0.5
+
+
+# ── A transcript, measured ────────────────────────────────────────────────────
+# With no saved lyrics the transcript is the text, and its timings are read off the audio
+# the same way a sheet's are: whisper's word boundaries put caption starts anywhere from
+# half a second early to a fifth late on a narration over music.
+
+
+def _transcribed(monkeypatch, transcript, measured):
+    from phansora.products.narrava_studio.services import align
+
+    asked = []
+    monkeypatch.setattr(align, "lyric_words", lambda *a, **k: transcript)
+    monkeypatch.setattr(
+        align, "_measured", lambda path, text, words, **k: asked.append((text, words)) or measured
+    )
+    return align.transcribed_lyrics("song.mp3", total_duration_sec=10.0), asked
+
+
+def test_a_transcript_takes_the_aligners_times(monkeypatch):
+    heard = _heard(("There", 1.72, 2.40), ("is", 2.40, 2.58))
+    result, asked = _transcribed(
+        monkeypatch, heard, {"words": [(2.30, 2.45), (2.45, 2.60)], "guessed": [False, False]}
+    )
+    # The transcript's own text is what gets measured, and it is what comes back.
+    assert asked == [(heard["text"], heard["words"])]
+    assert result["text"] == "There is"
+    assert result["words"] == [(2.30, 2.45), (2.45, 2.60)]
+
+
+def test_a_word_is_marked_when_either_reading_doubts_it(monkeypatch):
+    heard = _heard(("Seneca", 1.0, 1.5), ("nothing", 1.5, 2.0), ("again", 2.0, 2.4))
+    heard["guessed"] = [True, False, False]
+    result, _ = _transcribed(
+        monkeypatch, heard,
+        {"words": [(1.1, 1.5), (1.5, 2.0), (2.0, 2.4)], "guessed": [False, False, True]},
+    )
+    assert result["guessed"] == [True, False, True]
+
+
+def test_without_the_aligner_the_transcripts_times_stand(monkeypatch):
+    heard = _heard(("lived", 5.10, 5.54))
+    result, _ = _transcribed(monkeypatch, heard, None)
+    assert result == heard

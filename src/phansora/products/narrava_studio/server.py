@@ -502,7 +502,7 @@ async def transcribe_lyrics(
     try:
         result = await asyncio.get_running_loop().run_in_executor(
             None,
-            lambda: align.lyric_words(
+            lambda: align.transcribed_lyrics(
                 temp_path,
                 language=language,
                 total_duration_sec=total_duration_sec,
