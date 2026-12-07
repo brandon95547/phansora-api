@@ -18,9 +18,9 @@ EnvironmentFile=/var/www/phansora-api/.env
 # /spokenverse/txt-to-audio, so one warmed TTS model (in the API process) does all the
 # synthesis.
 #
-# uvicorn is the main process (exec). 1 worker: CosyVoice loads the TTS model (weights and a
-# resident vLLM engine) into VRAM per process, so a second worker would mean 2x VRAM and a
-# second ~2 min warmup.
+# uvicorn is the main process (exec). 1 worker: the voice engine (Qwen3-TTS, its weights
+# and recorded CUDA graphs) loads into VRAM per process, so a second worker would mean 2x
+# VRAM and a second warmup.
 #
 # The book worker runs in a loop beside it: if it crashes, it is started again 5 s later
 # (what its own unit's Restart=always did); a crash mid-book is fine, it reclaims the book

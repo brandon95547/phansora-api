@@ -1,11 +1,11 @@
 """One GPU, several tenants: who may touch CUDA while the TTS engine is loading.
 
-The box has a single A4000 and the API runs a single worker, so the voice engine (vLLM)
+The box has a single A4000 and the API runs a single worker, so the voice engine (Qwen3-TTS)
 and the caption machinery (faster-whisper on ``WHISPER_DEVICE=cuda``, the forced aligner)
 share one CUDA context inside one process. That is fine almost all of the time — the GPU
 is happy to timeshare, and neither side is big enough to starve the other.
 
-It is not fine for the ~90 seconds at engine load when **vLLM captures CUDA graphs**. A
+It is not fine during the engine load, when **faster-qwen3-tts captures CUDA graphs**. A
 capture is a recording of the context, and CUDA work issued from any other thread while
 one is underway invalidates it. What makes that worth a module is not the failed load: it
 is that PyTorch's caching allocator never clears ``captures_underway`` afterwards, so

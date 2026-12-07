@@ -26,7 +26,7 @@ def setup_logging(verbose: bool) -> None:
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Convert .txt files to audio (CosyVoice) OR convert PDFs to .txt."
+        description="Convert .txt files to audio (Qwen3-TTS) OR convert PDFs to .txt."
     )
 
     # --- PDF -> TXT mode ---
@@ -49,14 +49,13 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument(
         "--engine",
         default=None,
-        # cosyvoice2 is a retired alias, still accepted: it resolves to cosyvoice3 with a warning.
-        choices=["cosyvoice3", "cosyvoice2"],
-        help="TTS engine to use (Fun-CosyVoice 3 is the only engine)",
+        # Any other name (an old cosyvoice3 / cosyvoice2) resolves to qwen3-tts with a warning.
+        help="TTS engine to use (qwen3-tts is the only engine)",
     )
     parser.add_argument(
         "--voice",
         default="default",
-        help="CosyVoice: 'default' for the built-in voice, or a path to a reference clip to clone from",
+        help="'default' for the built-in voice, or a path to a reference clip to clone from",
     )
     parser.add_argument(
         "--ref-audio",
@@ -65,17 +64,17 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         help="Path to a reference clip to clone the voice from (takes priority over --voice)",
     )
     parser.add_argument("--gpu", action="store_true", help="Use CUDA/GPU for inference (NVIDIA + CUDA PyTorch required)")
-    parser.add_argument("--rate", default="+0%", help="Accepted for compatibility; ignored by CosyVoice")
-    parser.add_argument("--volume", default="+0%", help="Accepted for compatibility; ignored by CosyVoice")
+    parser.add_argument("--rate", default="+0%", help="Accepted for compatibility; ignored by the engine")
+    parser.add_argument("--volume", default="+0%", help="Accepted for compatibility; ignored by the engine")
     parser.add_argument("--speaker", default=None, help="Optional alias for --voice (reference-clip path)")
-    parser.add_argument("--language", default=None, help="Text language: en/zh/ja/ko/yue/auto (default en)")
+    parser.add_argument("--language", default=None, help="Text language: en/zh/ja/ko/de/fr/ru/pt/es/it/auto (default en)")
     parser.add_argument("--ref-text", dest="ref_text", default=None,
-                        help="Transcript of the reference clip (CosyVoice conditions on it; required for cloning)")
+                        help="Transcript of the reference clip (clones the delivery as well as the timbre)")
     parser.add_argument("--format", dest="output_format", default="mp3", choices=["mp3", "wav"])
     parser.add_argument("--chunk-chars", type=int, default=2500)
 
-    # --- CosyVoice generation knobs ---
-    parser.add_argument("--speed", type=float, default=None, help="0.5-2.0; native CosyVoice speed (default 1.0)")
+    # --- generation knobs ---
+    parser.add_argument("--speed", type=float, default=None, help="0.5-2.0 playback rate, pitch kept (default 1.0)")
 
     # NEW: concurrency
     parser.add_argument(

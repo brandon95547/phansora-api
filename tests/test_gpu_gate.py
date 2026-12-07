@@ -149,54 +149,51 @@ def test_inactive_guest_is_a_no_op_and_never_delays_a_load():
 
 # ── The other half: a broken context is remembered ───────────────────────────
 
-def _fake_cosyvoice(monkeypatch, raises: Exception):
-    """Stand in for the CosyVoice checkout, with a model construction that fails how we say.
+def _fake_engine(monkeypatch, raises: Exception):
+    """Stand in for faster-qwen3-tts and a CUDA torch, with a model load that fails how we say.
 
-    The real one is a git checkout the dev box does not have, so ``from
-    cosyvoice.cli.cosyvoice import AutoModel`` would fail first and on the wrong error.
+    The dev box has neither a GPU nor the engine package, so the real imports would fail
+    first and on the wrong error.
     """
     import sys
     import types
 
     calls = []
 
-    def AutoModel(**_kwargs):
-        calls.append(1)
-        raise raises
+    class FasterQwen3TTS:
+        @staticmethod
+        def from_pretrained(*_args, **_kwargs):
+            calls.append(1)
+            raise raises
 
-    pkg = types.ModuleType("cosyvoice")
-    cli = types.ModuleType("cosyvoice.cli")
-    leaf = types.ModuleType("cosyvoice.cli.cosyvoice")
-    leaf.AutoModel = AutoModel
-    cli.cosyvoice = leaf
-    pkg.cli = cli
-    monkeypatch.setitem(sys.modules, "cosyvoice", pkg)
-    monkeypatch.setitem(sys.modules, "cosyvoice.cli", cli)
-    monkeypatch.setitem(sys.modules, "cosyvoice.cli.cosyvoice", leaf)
+    engine = types.ModuleType("faster_qwen3_tts")
+    engine.FasterQwen3TTS = FasterQwen3TTS
+    torch = types.ModuleType("torch")
+    torch.cuda = types.SimpleNamespace(is_available=lambda: True)
+    torch.bfloat16 = "bfloat16"
+    monkeypatch.setitem(sys.modules, "faster_qwen3_tts", engine)
+    monkeypatch.setitem(sys.modules, "torch", torch)
     return calls
 
 
 def _clean_client(monkeypatch):
-    from phansora.products.spokenverse.txt_to_voice.adapters import cosyvoice3_client as client
+    from phansora.products.spokenverse.txt_to_voice.adapters import qwen3_tts_client as client
 
-    monkeypatch.setattr(client, "_COSY", None, raising=False)
-    monkeypatch.setattr(client, "_DEAD", None, raising=False)
-    monkeypatch.setenv("COSYVOICE3_REPO", "/nonexistent/CosyVoice")
-    # No GPU in a test, so no vLLM and no capture — the failure mode is what is under test,
-    # not the device.
-    monkeypatch.setattr(client, "_cuda_available", lambda: False)
+    monkeypatch.setattr(client, "_MODEL", None)
+    monkeypatch.setattr(client, "_DEAD", None)
+    monkeypatch.setenv("TTS_MODEL", "Qwen/Qwen3-TTS-12Hz-1.7B-Base")
     return client
 
 
 def test_a_poisoned_load_is_not_retried_and_names_the_cure(monkeypatch):
     client = _clean_client(monkeypatch)
-    calls = _fake_cosyvoice(monkeypatch, RuntimeError(
+    calls = _fake_engine(monkeypatch, RuntimeError(
         'captures_underway.empty() INTERNAL ASSERT FAILED at '
         '"/pytorch/c10/cuda/CUDACachingAllocator.cpp":3089, please report a bug to PyTorch.'
     ))
 
     with pytest.raises(client.EngineNeedsRestart) as first:
-        client._load_cosy()
+        client._load()
     assert "restart" in str(first.value).lower()
     assert client.unavailable_reason() is not None
     assert len(calls) == 1
@@ -204,47 +201,77 @@ def test_a_poisoned_load_is_not_retried_and_names_the_cure(monkeypatch):
     # The second attempt must not touch the model again. The whole cost of this bug was
     # 25-35s of a worker thread per request on a load that could never succeed.
     with pytest.raises(client.EngineNeedsRestart):
-        client._load_cosy()
+        client._load()
     assert len(calls) == 1
 
 
 def test_the_other_capture_failure_is_recognised_too(monkeypatch):
     """The first process died on this wording, the next one on the assert above."""
     client = _clean_client(monkeypatch)
-    _fake_cosyvoice(monkeypatch, RuntimeError(
+    _fake_engine(monkeypatch, RuntimeError(
         "CUDA error: operation failed due to a previous error during capture"
     ))
     with pytest.raises(client.EngineNeedsRestart):
-        client._load_cosy()
+        client._load()
     assert client.unavailable_reason() is not None
 
 
 def test_an_ordinary_load_failure_is_still_retryable(monkeypatch):
-    """A missing checkout or a bad path is fixable without a restart — do not remember it."""
+    """A missing model or a bad name is fixable without a restart — do not remember it."""
     client = _clean_client(monkeypatch)
-    calls = _fake_cosyvoice(monkeypatch, RuntimeError("No such file or directory: llm.pt"))
+    calls = _fake_engine(monkeypatch, OSError("Qwen/Nope is not a valid model identifier"))
 
     with pytest.raises(RuntimeError) as exc:
-        client._load_cosy()
+        client._load()
     assert not isinstance(exc.value, client.EngineNeedsRestart)
+    assert "TTS_MODEL" in str(exc.value)
     assert client.unavailable_reason() is None
 
     # And it IS tried again, because the next request might be after somebody fixed it.
     with pytest.raises(RuntimeError):
-        client._load_cosy()
+        client._load()
     assert len(calls) == 2
 
 
 def test_a_busy_gpu_does_not_mark_the_engine_dead(monkeypatch):
     """GpuBusy means the load never began. Nothing is broken, so nothing is remembered."""
     client = _clean_client(monkeypatch)
-    _fake_cosyvoice(monkeypatch, RuntimeError("unreachable"))
-    monkeypatch.setattr(client, "_env_bool", lambda name, default=False: name == "COSYVOICE3_USE_VLLM")
+    calls = _fake_engine(monkeypatch, RuntimeError("unreachable"))
 
     def busy(*_a, **_k):
         raise gpu.GpuBusy("the GPU is still loading the voice engine")
 
     monkeypatch.setattr(client.gpu, "exclusive", busy)
     with pytest.raises(gpu.GpuBusy):
-        client._load_cosy()
+        client._load()
     assert client.unavailable_reason() is None
+    assert calls == []
+
+
+def test_the_load_records_the_graphs_while_holding_the_gpu(monkeypatch):
+    """warmup() captures the CUDA graphs, so it must run inside the exclusive hold, at load."""
+    import contextlib
+
+    client = _clean_client(monkeypatch)
+    _fake_engine(monkeypatch, RuntimeError("replaced below"))
+    events = []
+
+    class Model:
+        def warmup(self):
+            events.append("warmup")
+
+    import sys
+    sys.modules["faster_qwen3_tts"].FasterQwen3TTS.from_pretrained = staticmethod(
+        lambda *_a, **_k: events.append("load") or Model()
+    )
+
+    @contextlib.contextmanager
+    def exclusive(_why):
+        events.append("hold")
+        yield
+        events.append("release")
+
+    monkeypatch.setattr(client.gpu, "exclusive", exclusive)
+    model = client._load()
+    assert events == ["hold", "load", "warmup", "release"]
+    assert client._load() is model  # loaded once

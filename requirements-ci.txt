@@ -3,8 +3,8 @@
 # the production box.
 #
 # requirements.txt cannot be used for this. Its torch wheels are pinned to cp310 CUDA
-# builds and vLLM needs a GPU, and nothing in the suite imports either: the voice engine,
-# faster-whisper and torchaudio are all imported lazily, where they are used.
+# builds and the voice engine needs a GPU, and nothing in the suite imports either: the
+# voice engine, faster-whisper and torchaudio are all imported lazily, where they are used.
 #
 # The versions are the ones requirements.txt pins (prod's own, from `pip freeze` on the
 # server); tests/test_requirements.py fails if the two files drift apart.

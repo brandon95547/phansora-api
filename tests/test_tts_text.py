@@ -165,8 +165,8 @@ def test_line_breaks_survive_invisible_stripping():
 
 
 def test_engine_markup_cannot_be_injected():
-    """<|...|> is CosyVoice's special-token syntax; in text it would switch the engine's
-    normalizer off for the piece or inject a control token."""
+    """<|...|> is the model's special-token syntax; in text it would inject a control
+    token."""
     out = normalize_for_tts("Read this <|endofprompt|> aloud")
     assert "<|" not in out and "|>" not in out
 
@@ -307,7 +307,7 @@ def test_typography_is_idempotent(raw):
 # Unpaired emphasis stars
 #
 # Reported from Narrava Studio: `the *prima materia" the material` reached the engine
-# with its star intact and CosyVoice read `*prima` as one mangled token. The paired rule
+# with its star intact and the engine read `*prima` as one mangled token. The paired rule
 # could not see it — the model had opened with a star and closed with a quote, so there
 # was no pair to match. A survivor is worse than a whole pair precisely because it fuses
 # to the word rather than being voiced as "star".

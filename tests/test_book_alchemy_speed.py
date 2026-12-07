@@ -377,7 +377,10 @@ def test_a_course_carries_its_byline_and_says_whether_it_has_a_cover():
     }))
     assert wire["author"] == "Three Initiates"
     assert wire["has_cover"] is True
-    assert (wire["voice"], wire["depth"], wire["instruct_text"]) == ("v_arthur", "overview", "calm")
+    assert (wire["voice"], wire["depth"]) == ("v_arthur", "overview")
+    # A course made while the delivery direction existed still has it stored; it is no
+    # longer offered or used, so it is not sent either.
+    assert "instruct_text" not in wire
 
 
 def test_a_course_made_before_covers_existed_still_wires():

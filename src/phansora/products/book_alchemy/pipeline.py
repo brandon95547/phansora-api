@@ -1543,9 +1543,6 @@ async def _record_lesson(project: dict, sess: Any, total: int, sessions: list[An
 
     options = _as_dict(project.get("options"))
     voice = str(options.get("voice") or "default")
-    # Chosen once for the course, applied to every lesson — the narrator should not
-    # change character between session 3 and session 4.
-    instruct_text = str(options.get("instruct_text") or "").strip() or None
     # Pass the raw voice id + user_id to the shared txt-to-audio endpoint; it
     # resolves a cloned voice id -> its reference clip and its stored transcript
     # (ref_text -> prompt_text). (Resolving to a path here would make the endpoint
@@ -1567,7 +1564,7 @@ async def _record_lesson(project: dict, sess: Any, total: int, sessions: list[An
     started = time.monotonic()
     for attempt in range(1, _LESSON_ATTEMPTS + 1):
         try:
-            seconds = await _render_waiting_out_busy(project, sess, out_path, voice, instruct_text)
+            seconds = await _render_waiting_out_busy(project, sess, out_path, voice)
             break
         except VoiceServiceBusy:
             raise
@@ -1601,7 +1598,7 @@ async def _record_lesson(project: dict, sess: Any, total: int, sessions: list[An
 
 
 async def _render_waiting_out_busy(
-    project: dict, sess: Any, out_path: Path, voice: str, instruct_text: Optional[str],
+    project: dict, sess: Any, out_path: Path, voice: str,
 ) -> int:
     """One recording of a lesson, backing off for as long as the service says "busy"."""
     for attempt in range(_BUSY_RETRIES):
@@ -1609,7 +1606,6 @@ async def _render_waiting_out_busy(
             return await render_script_to_audio(
                 script=sess["script"], out_path=out_path,
                 user_id=project["user_id"], voice=voice,
-                instruct_text=instruct_text,
             )
         except VoiceServiceBusy as busy:
             if attempt == _BUSY_RETRIES - 1:

@@ -235,7 +235,7 @@ class _Turns:
     """The engine itself, one piece at a time, to whoever should have it next. Rule 4.
 
     Thread-level, because synthesis runs in worker threads (asyncio.to_thread) and the
-    engine is one shared vLLM instance that must see one call at a time. This replaces the
+    engine is one shared model whose recorded CUDA graphs must see one call at a time. This replaces the
     plain lock that used to serialize it: same exclusion, but the release goes to the right
     waiter instead of whichever thread wins the race — and it is taken per piece, so a book
     has a stopping point every few seconds instead of every chunk.

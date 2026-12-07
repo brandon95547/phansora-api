@@ -204,10 +204,9 @@ def _ba_project_wire(
         "author": options.get("author") or None,
         "has_cover": bool(options.get("cover")),
         # What the course was made with, for the dashboard's "About" panel.
-        # Read-only: all three are fixed once the first lesson is written.
+        # Read-only: both are fixed once the first lesson is written.
         "voice": options.get("voice") or "default",
         "depth": options.get("depth") or ba_pipeline.DEFAULT_DEPTH,
-        "instruct_text": options.get("instruct_text") or "",
         "source_format": d["source_format"],
         "status": d["status"],
         # The internal pipeline cursor. Long omitted here, which is why the
@@ -284,10 +283,6 @@ async def ba_create_project(
     text: str = Form("", max_length=2_000_000),
     voice: str = Form("default"),
     depth: str = Form(""),
-    # Delivery direction for the narration, e.g. "read this calmly". Bounded to
-    # match the field's own data-max-chars; long instructions weaken the voice
-    # match, and this rides on every lesson in the course.
-    instruct_text: str = Form("", max_length=200),
     file: Optional[UploadFile] = File(None),
 ) -> dict:
     uid = _ba_user_id(user_id)
@@ -326,7 +321,6 @@ async def ba_create_project(
         options={
             "voice": voice,
             "depth": _ba_depth(depth),
-            "instruct_text": (instruct_text or "").strip(),
             "source_urls": urls,
         },
         max_projects=limit,

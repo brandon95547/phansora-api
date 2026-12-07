@@ -17,12 +17,9 @@
 .PHONY: help doctor install install-dev install-tts install-mac dev run worker test lint compile clean
 
 VENV   ?= .venv
-# Where the CosyVoice TTS engine checkout lives (git clone, not a pip package).
-# The checkout already ships CosyVoice3 support, so upgrading v2 -> v3 was a model
-# download, not a re-clone.
-COSYVOICE_REPO ?= /var/www/CosyVoice
-# Must match cosyvoice3_client.MODEL_DIR_NAME.
-MODEL_DIR ?= $(COSYVOICE_REPO)/pretrained_models/Fun-CosyVoice3-0.5B-RL
+# The voice engine's two packages, installed by `install-tts` with --no-deps (see there).
+# Their runtime libraries are pinned in requirements.txt.
+TTS_PACKAGES ?= qwen-tts-hf==0.1.1.post1 faster-qwen3-tts==0.5.4
 # Prod needs Python 3.10 — the torch wheels in requirements.txt are cp310, and
 # CentOS Stream 8's default `python3` is 3.6 (which fails with "not a supported
 # wheel"). `install` builds the venv with 3.10 via uv (see below).
@@ -86,66 +83,26 @@ install: ## Create Python 3.10 venv and install deps (CUDA torch — prod / Linu
 	@echo ""
 	@echo "API installed. Now install the TTS engine:  make install-tts"
 
-install-tts: ## Clone CosyVoice, install its reqs (torch-stripped) + download the v3 model
-	@test -d $(COSYVOICE_REPO)/.git || \
-		git clone --recursive https://github.com/FunAudioLLM/CosyVoice.git $(COSYVOICE_REPO)
-	cd $(COSYVOICE_REPO) && git submodule update --init --recursive
-	# CosyVoice's requirements pin torch==2.3.1 / torchaudio==2.3.1 / pydantic==2.7.0, which
-	# would fight vLLM 0.9.0 (torch 2.7, pydantic>=2.9). A constraints file can't override an
-	# explicit '==' pin, so STRIP those lines and re-assert our versions on the command line.
-	# (If pip then errors on deepspeed/lightning capping torch, add them to the sed list —
-	# they are training-only and unused at inference.)
-	#
-	# ALSO strip openai-whisper==20231117: it caps triton<3, but torch 2.7 AND vLLM both need
-	# triton==3.3.0 — an unsolvable clash in one resolution. CosyVoice only calls
-	# whisper.log_mel_spectrogram (no triton kernels), so we install whisper separately with
-	# --no-deps (keeps triton 3.3.0). Its legacy setup.py imports pkg_resources at build, so
-	# pin setuptools<81 + --no-build-isolation. more-itertools is a whisper runtime dep that
-	# --no-deps skips (numba/tiktoken already come from librosa / the base env).
-	#
-	# And strip the tensorrt-cu12 trio (4.4 GB of libraries): they only serve the TensorRT
-	# flow engine, which is off (COSYVOICE3_USE_TRT=0), and CosyVoice imports tensorrt only
-	# when told to load that engine.
-	$(PIP) install "setuptools<81" wheel
-	sed -E '/^(torch|torchaudio|pydantic|openai-whisper|tensorrt-cu12[a-z-]*)==/d' $(COSYVOICE_REPO)/requirements.txt > $(VENV)/cosy-reqs.txt
-	$(PIP) install torch==2.7.0 torchaudio==2.7.0 "pydantic>=2.9" -r $(VENV)/cosy-reqs.txt
-	$(PIP) install --no-deps --no-build-isolation openai-whisper==20231117
-	$(PIP) install more-itertools
-	# Fun-CosyVoice3 (~7 GB). There is NO separate _RL model id — that string is a row
-	# label in the repo's benchmark table, not a ModelScope repo. The single repo ships
-	# BOTH llm.pt (base) and llm.rl.pt (the RL post-trained LLM), and nothing in the
-	# CosyVoice checkout reads llm.rl.pt: CosyVoice3.__init__ hardcodes '<dir>/llm.pt'.
-	# So selecting RL means putting it where the loader looks — the mv below.
-	# RL wins on every published CER: 0.81/1.68/5.44 vs 1.21/2.24/6.71 (zh/en/hard).
-	#
-	# speech_tokenizer_v3.batch.onnx (924 MB) is the batched variant; __init__ loads the
-	# non-batch one, so it is skipped. flow.decoder.estimator.fp32.onnx (1.3 GB) is skipped
-	# too: it is only the source the TensorRT engine is built from, and TRT is off.
-	#
-	# NOTE the local_dir basename is cosyvoice3_client.MODEL_DIR_NAME — change both together
-	# or the loader will not find the model.
-	$(PY) -c "from modelscope import snapshot_download; snapshot_download('FunAudioLLM/Fun-CosyVoice3-0.5B-2512', local_dir='$(MODEL_DIR)', ignore_file_pattern=['speech_tokenizer_v3.batch.onnx', 'flow.decoder.estimator.fp32.onnx'])"
-	@# Activate the RL LLM. Idempotent: a re-run finds llm.rl.pt already consumed and skips.
-	@if [ -f "$(MODEL_DIR)/llm.rl.pt" ]; then \
-		mv -f "$(MODEL_DIR)/llm.rl.pt" "$(MODEL_DIR)/llm.pt" && \
-		echo "Activated the RL checkpoint (llm.rl.pt -> llm.pt); base llm.pt discarded."; \
-	else \
-		echo "llm.rl.pt not present — assuming the RL checkpoint is already active."; \
-	fi
-	$(PY) -c "import torch, torchaudio, vllm; print('OK torch', torch.__version__, 'vllm', vllm.__version__, 'cuda', torch.cuda.is_available())"
+install-tts: ## Install the Qwen3-TTS engine and download its model (TTS_MODEL from .env)
+	@# --no-deps: qwen-tts-hf declares gradio (its demo UI) and an older fastapi, which the
+	@# API uses neither of and which would move the API's own fastapi pin. Every library the
+	@# engine does use is pinned in requirements.txt and already installed by `install`.
+	$(PIP) install --no-deps $(TTS_PACKAGES)
+	@# The model goes to the Hugging Face cache (HF_HOME, else ~/.cache/huggingface), where
+	@# the engine looks for it at startup. A re-run finds it there and downloads nothing.
+	$(PY) scripts/download_tts_model.py
+	$(PY) -c "import torch, faster_qwen3_tts; print('OK torch', torch.__version__, 'cuda', torch.cuda.is_available())"
 	@echo ""
-	@echo "Set COSYVOICE3_REPO=$(COSYVOICE_REPO) in .env (+ COSYVOICE3_DEFAULT_REF / _REF_TEXT)."
-	@echo "Old v2 weights, if present, are now dead: rm -rf $(COSYVOICE_REPO)/pretrained_models/CosyVoice2-0.5B (~6 GB)."
+	@echo "Set TTS_MODEL, TTS_DEFAULT_REF and TTS_DEFAULT_REF_TEXT in .env (see .env.example)."
 
-install-dev: ## Linux local dev: venv + CPU torch + deps (no CUDA, no vLLM — so no TTS)
+install-dev: ## Linux local dev: venv + CPU torch + deps (no CUDA, so no TTS)
 	@# Everything except the GPU stack. Nothing installed here is pinned to a specific
 	@# CPython, so it works on whatever python3 the machine has (3.11 / 3.12) instead of
 	@# demanding 3.10 like `install` does.
 	@#
-	@# What you lose: vLLM and therefore CosyVoice synthesis. main.py mounts products
-	@# defensively (_load_products skips any that fail to import), so the API still comes
-	@# up with /studio, /chrono, /dossier and /book-alchemy — it just logs a warning and
-	@# omits /spokenverse. Narration authoring works; voicing a script does not.
+	@# What you lose: synthesis. The voice engine needs an NVIDIA GPU, so voicing a
+	@# script fails with a plain error (set TTS_PRELOAD=0 so startup doesn't try to load
+	@# it). Everything else — narration authoring, Chrono, Book Alchemy — works.
 	@# Interpreter resolved and validated BEFORE the venv is destroyed.
 	@set -e; \
 	for c in $(DEV_PYTHON) python3; do \
@@ -165,11 +122,11 @@ install-dev: ## Linux local dev: venv + CPU torch + deps (no CUDA, no vLLM — s
 	@# CPU wheels by INDEX, not by pinned URL: pip resolves the right build for whichever
 	@# interpreter is present, which is exactly the brittleness that breaks `install`.
 	$(PIP) install --index-url https://download.pytorch.org/whl/cpu torch torchvision torchaudio
-	grep -vE '^(torch|torchvision|torchaudio|vllm)[[:space:]]*[@=]' requirements.txt > $(VENV)/requirements-dev.txt
+	grep -vE '^(torch|torchvision|torchaudio)[[:space:]]*[@=]' requirements.txt > $(VENV)/requirements-dev.txt
 	$(PIP) install -r $(VENV)/requirements-dev.txt
 	$(PIP) install -e .
 	@echo ""
-	@echo "Dev deps installed (CPU torch, no vLLM). SpokenVerse/TTS will be skipped at boot."
+	@echo "Dev deps installed (CPU torch, no voice engine). Set TTS_PRELOAD=0 in .env."
 	@echo "Run: make dev"
 
 install-mac: ## macOS local dev: venv + CPU/MPS torch + deps (no CUDA)
@@ -195,15 +152,15 @@ install-mac: ## macOS local dev: venv + CPU/MPS torch + deps (no CUDA)
 	$(PIP) install -r $(VENV)/requirements-mac.txt
 	$(PIP) install -e .
 	@echo ""
-	@echo "API deps installed. Note: CosyVoice (vLLM) is CUDA-only — Mac dev runs the API"
-	@echo "without TTS, or set COSYVOICE3_USE_VLLM=0/_USE_TRT=0 for a slow CPU path."
+	@echo "API deps installed. The voice engine is CUDA-only, so Mac dev runs the API"
+	@echo "without TTS: set TTS_PRELOAD=0 in .env."
 
 dev: ## Run the unified API with autoreload
 	$(PY) -m uvicorn phansora.main:app --host $(HOST) --port $(PORT) --reload
 
 run: ## Run the unified API (no reload)
-	# --workers 1: CosyVoice is a per-process singleton (weights + a resident vLLM engine).
-	# Each extra worker would load its OWN copy — doubling VRAM and the ~80s startup warmup —
+	# --workers 1: the voice engine is a per-process singleton (weights + recorded CUDA graphs).
+	# Each extra worker would load its OWN copy — doubling VRAM and the startup warmup —
 	# so the GPU model must live in a single warm process. Scale non-TTS load via a proxy/
 	# replicas, not in-process workers, if ever needed.
 	$(PY) -m uvicorn phansora.main:app --host $(HOST) --port $(PORT) --workers 1

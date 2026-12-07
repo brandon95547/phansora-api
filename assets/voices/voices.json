@@ -117,7 +117,6 @@
     "created_at": 1785673915.7851698,
     "language": "en",
     "speed": 1.0,
-    "instruct_text": "",
     "ref_text": "The night sky is ablaze with stars."
   },
   {
@@ -126,7 +125,6 @@
     "created_at": 1787425404.5173762,
     "language": "en",
     "speed": 1.0,
-    "instruct_text": "",
     "ref_text": "The Little Red Hen edited by Hamilton Wright, maybe, Edward Everett Hale."
   }
 ]

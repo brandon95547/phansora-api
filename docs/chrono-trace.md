@@ -237,8 +237,8 @@ the fix is asking for more angles *within* that call, not restoring the fan-out.
   region and the wrong century. Real evidence, wrong chain.
 - **`truncated at N tokens; retrying`** in the logs — the extraction is overrunning
   again; the budget needs raising, not the output trimming.
-- **A trace started within ~3 minutes of a service restart** competes with vLLM and
-  CosyVoice loading onto the GPU in the same process, and will look far slower than
+- **A trace started within ~3 minutes of a service restart** competes with the
+  voice engine loading onto the GPU in the same process, and will look far slower than
   it is.
 - **`Gemini answered without searching`** in the logs — grounding did not run. Check
   the key's quota rather than the prompts; the trace has no evidence to work from.

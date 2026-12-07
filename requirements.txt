@@ -3,24 +3,20 @@
 # Chrono-Origin, Research Atlas, Narrava Studio, Talari). requirements-ci.txt is the
 # GPU-free subset the tests run against, at these same versions.
 #
-# Torch baseline: aligned to the CosyVoice TTS engine's vLLM backend (torch 2.7.0,
-# CUDA 12.6). vLLM 0.9.0 HARD-PINS torch==2.7.0 (and pulls xformers/torchvision that
-# require the same), so torch is 2.7.0 here — NOT 2.8. torchvision 0.22.0 / torchaudio
-# 2.7.0 are the matching releases. Prod runs on an RTX A4000 (16 GB, Ampere) — plenty
-# for CosyVoice (~3 GB fp16). `+cu126` runs on any recent driver via CUDA minor-version
-# compatibility. For a CPU-only host, swap `whl/cu126` + `+cu126` for `whl/cpu` + `+cpu`
-# and set COSYVOICE3_USE_VLLM=0 / _USE_TRT=0 (both are CUDA-only).
+# Torch baseline: torch 2.7.0 on CUDA 12.6, the build the voice engine was measured on.
+# torchvision 0.22.0 / torchaudio 2.7.0 are the matching releases. Prod runs on an RTX
+# A4000 (16 GB, Ampere); the engine takes about 5.5 GB of it. `+cu126` runs on any recent
+# driver via CUDA minor-version compatibility. For a CPU-only host, swap `whl/cu126` +
+# `+cu126` for `whl/cpu` + `+cpu` (the API then runs without TTS: the engine is CUDA-only).
 #
 # System packages required: ffmpeg, tesseract-ocr
 #
-# TTS engine: CosyVoice is a git checkout (NOT a published pip package), run in-process.
-# In prod: run `make install` (installs the torch/vllm/transformers pins below), then
-# clone FunAudioLLM/CosyVoice (+ its Matcha-TTS submodule), install its requirements INTO
-# this venv with torch/torchaudio/pydantic STRIPPED (a constraints/strip is required — its
-# requirements pin torch==2.3.1, which would fight vLLM; see the Makefile), download the
-# Fun-CosyVoice3-0.5B-RL checkpoints, and set COSYVOICE3_REPO. The API boots without it; only TTS
-# calls require it. ⚠ vLLM 0.9.0 needs transformers==4.51.3 and pydantic>=2.9 — both
-# pinned below so the CosyVoice requirements install can't downgrade them.
+# TTS engine: Qwen3-TTS 1.7B Base (voice cloning) through faster-qwen3-tts. Its runtime
+# libraries are pinned below; the two engine packages themselves are installed by
+# `make install-tts`, with --no-deps, because qwen-tts-hf declares gradio (its demo UI,
+# ~150 MB) and an older fastapi as requirements, and the API uses neither. The same target
+# downloads the model (TTS_MODEL) into the Hugging Face cache. The API boots without it;
+# only TTS calls require it.
 # ─────────────────────────────────────────────────────────────────────────────
 
 # Torch wheels are pinned as DIRECT CloudFront URLs (download.pytorch.org) rather than
@@ -46,25 +42,28 @@ torchaudio @ https://download.pytorch.org/whl/cu126/torchaudio-2.7.0%2Bcu126-cp3
 # Set NARRAVA_FORCED_ALIGN=0 to leave it off, or NARRAVA_FORCED_ALIGN_DEVICE=cpu to keep it
 # off a GPU that the TTS engine is using.
 
-# TTS acceleration — vLLM runs CosyVoice's autoregressive LLM (CUDA graphs + paged
-# attention remove the per-token CPU sync that otherwise starves the GPU; this is the
-# dominant synthesis cost). vLLM 0.9.0 is the version validated against CosyVoice's
-# legacy engine (0.10.x untested, <0.9.0 unsupported) and keeps transformers at 4.51.3.
-# It hard-pins torch==2.7.0 and needs pydantic>=2.9 (both pinned in this file). CUDA-only;
-# a CPU host must set COSYVOICE3_USE_VLLM=0. Its CUDA ops ship precompiled in the wheel —
-# no nvcc/CUDA-toolkit needed at runtime (unlike the old DeepSpeed path).
-vllm==0.9.0
+# The voice engine's runtime libraries (qwen-tts-hf / faster-qwen3-tts need these; see
+# the header for why the two packages themselves are installed by `make install-tts`).
+# transformers is held at 5.15.1: 5.24 breaks the Qwen3-TTS speech tokenizer ("property
+# 'upsample' ... has no setter"). Versions are the ones the prod test bench ran.
+transformers==5.15.1
+tokenizers==0.22.2
+huggingface-hub==1.33.0
+accelerate==1.12.0
+einops==0.8.2
+librosa==0.11.0
+soundfile==0.14.0
+sox==1.5.0
+onnxruntime==1.23.2
 
-# Shared numeric / runtime pins. filelock/networkx upper caps were for the old torch-2.8
-# stack; the CosyVoice vLLM stack needs newer: vLLM 0.9.0 requires filelock>=3.16.1, and
-# CosyVoice's own requirements pin networkx==3.1 (so allow 3.x or `make install-tts` fails).
+# Shared numeric / runtime pins.
 numpy<2
 typing-extensions>=4.14.1
 filelock>=3.16.1
 networkx>=3.1,<4
 
 # ── Web framework (all products) ──
-# PINNED, like torch and vllm above, and for the same reason: a redeploy that quietly
+# PINNED, like torch above, and for the same reason: a redeploy that quietly
 # moves a major version is a production change nobody reviewed. These floated while the
 # heavy ML stack was pinned, which put the drift risk exactly where the request path is.
 # The versions here and in every section below are the ones prod runs (`pip freeze` on
@@ -85,24 +84,17 @@ tenacity==9.1.4
 # on a deploy that changed nothing else.
 openai==2.45.0           # chrono_origin (GPT-5 Nano — Responses API + web_search)
 anthropic==0.116.0       # narrava_studio (Claude Sonnet 4.6 — AI media animation generation)
-pydantic==2.13.4         # chrono_origin models — >=2.9 also required by vLLM 0.9.0
+pydantic==2.13.4         # chrono_origin models
 pydantic-settings==2.14.2  # chrono_origin settings
 
 # ── SpokenVerse: TTS + media ──
-# (The CosyVoice TTS engine is a separate git+requirements prod install — see header note.)
-#
-# NOT listed, on purpose: modelscope (1.20.0 on prod). `make install-tts` uses it to
-# download the CosyVoice model, and it arrives with CosyVoice's own requirements in that
-# same step; nothing in src imports it.
+# (The voice engine's libraries are listed above with torch; see the header note.)
 numba<0.61; sys_platform == "darwin" and platform_machine == "x86_64"
 pymupdf==1.28.2
 pillow==11.3.0
 pytesseract==0.3.13
 faster-whisper==1.2.1
 aiosmtplib==5.1.2
-# Pinned to 4.51.3 for CosyVoice's vLLM 0.9.0 backend, so CosyVoice's own requirements
-# install cannot move it.
-transformers==4.51.3
 
 # ── Book Alchemy and Talari: source parsing; Book Alchemy: Postgres ──
 asyncpg==0.31.0

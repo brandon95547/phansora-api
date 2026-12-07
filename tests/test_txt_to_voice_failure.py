@@ -14,7 +14,7 @@ import logging
 import time
 
 
-from phansora.products.spokenverse.txt_to_voice.adapters.cosyvoice3_client import SynthesisStopped
+from phansora.products.spokenverse.txt_to_voice.adapters.qwen3_tts_client import SynthesisStopped
 from phansora.products.spokenverse.txt_to_voice.pipeline import BatchConverter, TTSConfig, _describe
 
 PARAGRAPHS = [f"Paragraph {i} about the stomach and its neighbours." for i in range(8)]
@@ -25,7 +25,7 @@ def make_converter(synth) -> BatchConverter:
     conv = object.__new__(BatchConverter)
     conv.cfg = TTSConfig(
         voice="default", use_gpu=False, rate="+0%", volume="+0%", output_format="mp3",
-        chunk_chars=60, max_concurrency=2, engine="cosyvoice3",
+        chunk_chars=60, max_concurrency=2, engine="qwen3-tts",
     )
     conv._synthesize = synth
     return conv

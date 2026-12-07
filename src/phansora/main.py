@@ -13,7 +13,7 @@ This module composes them into one process, mounting each under a path prefix:
                          resolving during the rename; remove once it points at the new prefix
 
 A product is mounted only if it imports cleanly, so a host that is missing one
-product's optional heavy dependencies (torch, CosyVoice, vllm, asyncpg, ...)
+product's optional heavy dependencies (torch, the voice engine, asyncpg, ...)
 still serves the others instead of failing to boot. Each mounted sub-app keeps
 its own startup/shutdown lifespan — we propagate those from the parent lifespan
 below. Auth and CORS are applied once, here, around all of them.

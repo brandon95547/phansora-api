@@ -10,7 +10,7 @@ once for the whole router. Unset key => locked (403). Mounted on the core app in
 
 Deliberately conservative: model-cache clearing only removes caches that
 re-download automatically (HuggingFace, torch hub). It NEVER touches the
-CosyVoice weights (manual re-download) or the Chrono cache (that has its own button).
+voice engine's weights (kept even inside the HF cache) or the Chrono cache (that has its own button).
 """
 from __future__ import annotations
 
@@ -74,16 +74,15 @@ def _torch_cache_dir() -> Path:
     return Path(th) if th else Path.home() / ".cache" / "torch"
 
 
-def _cosyvoice_dir() -> Path:
-    # Mirrors cosyvoice3_client's resolution, including the COSYVOICE2_* fallback, so the
-    # storage report keeps pointing at the real model dir on a box whose .env predates the
-    # v3 rename. Kept as plain getenv rather than importing the client: this module must
-    # stay importable on hosts with no TTS stack installed.
-    d = os.getenv("COSYVOICE3_MODEL_DIR") or os.getenv("COSYVOICE2_MODEL_DIR")
-    if d:
-        return Path(d)
-    repo = os.getenv("COSYVOICE3_REPO") or os.getenv("COSYVOICE2_REPO") or "/var/www/CosyVoice"
-    return Path(repo) / "pretrained_models" / "Fun-CosyVoice3-0.5B-RL"
+def _tts_model_dir() -> Path:
+    # Where the voice engine's weights are: TTS_MODEL is either a local folder or a
+    # Hugging Face repo id, which lives in the HF cache. Plain getenv rather than importing
+    # the engine client: this module must stay importable on hosts with no TTS stack.
+    name = (os.getenv("TTS_MODEL") or "").strip()
+    if name and Path(name).is_dir():
+        return Path(name)
+    repo = name or "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+    return _hf_cache_dir() / "hub" / ("models--" + repo.replace("/", "--"))
 
 
 # ---- size / delete helpers --------------------------------------------------
@@ -106,19 +105,32 @@ def _dir_size(p: Path) -> Optional[int]:
         return None
 
 
-def _clear_contents(p: Path) -> int:
-    """Delete everything inside p (keep the dir). Returns bytes freed."""
-    if not p.exists():
-        return 0
+def _remove(p: Path) -> int:
+    """Delete a file or a whole folder. Returns bytes freed."""
     freed = _dir_size(p) or 0
+    try:
+        if p.is_dir():
+            shutil.rmtree(p, ignore_errors=True)
+        else:
+            p.unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("could not remove %s: %s", p, exc)
+    return freed
+
+
+def _clear_contents(p: Path, keep: Optional[Path] = None) -> int:
+    """Delete everything inside p (keep the dir), except ``keep`` and the folders that
+    lead to it. Returns bytes freed."""
+    if not p.is_dir():
+        return 0
+    freed = 0
     for child in p.iterdir():
-        try:
-            if child.is_dir():
-                shutil.rmtree(child, ignore_errors=True)
-            else:
-                child.unlink(missing_ok=True)
-        except OSError as exc:
-            logger.warning("could not remove %s: %s", child, exc)
+        if keep is not None and child == keep:
+            continue
+        if keep is not None and keep.is_relative_to(child):
+            freed += _clear_contents(child, keep)
+        else:
+            freed += _remove(child)
     return freed
 
 
@@ -134,7 +146,7 @@ def storage_info() -> dict:
         ("chrono_cache", "Chrono-Origin cache", _chrono_cache_dir(), True, "chrono"),
         ("hf_cache", "HuggingFace model cache", _hf_cache_dir(), True, "model"),
         ("torch_cache", "Torch hub cache", _torch_cache_dir(), True, "model"),
-        ("cosyvoice", "CosyVoice weights (do not delete)", _cosyvoice_dir(), False, ""),
+        ("tts_model", "Voice engine weights (do not delete)", _tts_model_dir(), False, ""),
     ]
     # Size each dir concurrently so the whole call is bounded by the slowest `du`
     # (~12s), not the sum. bytes=null means it timed out / was too large to size.
@@ -161,10 +173,11 @@ def storage_info() -> dict:
 
 @router.post("/storage/clear-model-caches")
 def clear_model_caches() -> dict:
-    # Only caches that re-download automatically. NOT the CosyVoice weights, NOT the
-    # Chrono cache.
+    # Only caches that re-download automatically. NOT the voice engine's weights (they sit
+    # in the HF cache, but the engine loads them only at startup), NOT the Chrono cache.
     targets = [_hf_cache_dir(), _torch_cache_dir()]
-    freed = sum(_clear_contents(p) for p in targets)
+    keep = _tts_model_dir()
+    freed = sum(_clear_contents(p, keep) for p in targets)
     logger.info("cleared model caches, freed %d bytes", freed)
     return {
         "ok": True,

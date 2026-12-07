@@ -7,7 +7,7 @@ Two problems, one fix:
 
 2. **Chunking (the more damaging one).** Every chunker in the pipeline splits sentences
    on ``(?<=[.!?])\\s+`` — ``shared/utils/chunking.chunk_text`` at the document level and
-   ``cosyvoice3_client._chunk_text`` at the 200-char engine level. Neither knows what an
+   ``pieces.split_into_pieces`` at the engine level. Neither knows what an
    abbreviation is, so "The march on Washington, D.C. drew thousands." splits after
    "D.C.". Chunks are synthesized independently and concatenated with ffmpeg, so whenever
    such a split lands on a chunk boundary the result is an audible seam mid-sentence.
@@ -34,10 +34,10 @@ surface — no code change required.
 the engine comes through here, so the rules are by character class, not by incident:
 invisible and control characters and the engine's own ``<|…|>`` markup are removed,
 symbols with one spoken reading are spelled out, and pictographs (emoji, ©, ✅) are
-dropped. The engine's number reader (wetext) asserts on a symbol it has no rule for
+dropped. CosyVoice's number reader (wetext) asserted on a symbol it had no rule for
 touching a number ("3+", "±5", "5×3", "©2020"), and on 2026-09-29 that failed a whole
 book. Anything this still misses is caught at the engine boundary
-(``cosyvoice3_client._synthesize_sync``), which reads that piece as written and logs it
+(``qwen3_tts_client._synthesize_sync``), which reads that piece as written and logs it
 — a logged piece is the cue to add its reading here.
 """
 
@@ -168,9 +168,9 @@ _SYMBOLS: tuple[tuple[re.Pattern[str], str], ...] = (
 # Never heard, and never to reach the model as raw tokens. Unicode category C covers
 # control characters (NUL, bell), format characters (zero-width space, BOM, soft hyphen,
 # bidi marks), private-use and unassigned code points. Newlines, tabs and carriage
-# returns are the exceptions — both chunkers split on newlines. "<|" and "|>" are
-# CosyVoice's special-token syntax: in narration they switch the engine's text
-# normalizer off for the whole piece, or inject a control token.
+# returns are the exceptions — both chunkers split on newlines. "<|" and "|>" are the
+# model's special-token syntax (<|im_start|>, <|endoftext|>): in narration they would
+# inject a control token.
 _KEEP_CONTROL = frozenset("\n\t\r")
 _ENGINE_MARKUP_RE = re.compile(r"<\||\|>")
 
@@ -224,7 +224,7 @@ _MD_EMPHASIS_RE = re.compile(
     r"""(?<![^\s([{"'“‘])\*{1,3}(?=\S)(.+?)(?<=\S)\*{1,3}(?![^\s)\]}.,;:!?"'”’])""", re.S)
 # UNPAIRED stars, which the rule above cannot see. Models mix their delimiters —
 # `the *prima materia" the material` opens with a star and closes with a quote — and the
-# survivor is worse than a whole pair, because it fuses to the word: CosyVoice read
+# survivor is worse than a whole pair, because it fuses to the word: the engine read
 # `*prima` as one mangled token rather than saying "star".
 #
 # Pairing is unknowable here, so go by POSITION instead: a star that hugs a word on one

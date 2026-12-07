@@ -2,7 +2,7 @@
 
 A single backend that hosts multiple AI products under one package:
 
-    phansora.products.spokenverse    — PDF/OCR, text->audio (CosyVoice), audio->text
+    phansora.products.spokenverse    — PDF/OCR, text->audio (Qwen3-TTS), audio->text
     phansora.products.book_alchemy   — a book turned into a narrated audio course
     phansora.products.chrono_origin  — trace the origin of a story/myth (grounded web search)
     phansora.products.research_atlas — supplied research organized into a report (DeepSeek)

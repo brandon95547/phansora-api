@@ -1,8 +1,8 @@
-"""Per-user custom voices for CosyVoice voice cloning.
+"""Per-user custom voices for Qwen3-TTS voice cloning.
 
-A "voice" is a short reference audio clip the user uploads; CosyVoice clones it
+A "voice" is a short reference audio clip the user uploads; the engine clones it
 at synthesis time (the clip path + its transcript ``ref_text`` are passed as the
-reference — CosyVoice conditions on the transcript). Uploads are trimmed
+reference — with the transcript it clones the delivery as well as the timbre). Uploads are trimmed
 to at most ``MAX_SECONDS`` and normalized to 24 kHz mono WAV. Clips and a small
 per-user JSON manifest live under the runtime data root:
 
@@ -14,7 +14,7 @@ per-user JSON manifest live under the runtime data root:
 
 The app-wide default voices use the identical layout but are *shipped content*, not
 user state, so they live in the git-tracked assets tree instead — alongside the
-built-in "default" voice's reference clip that COSYVOICE3_DEFAULT_REF points at:
+built-in "default" voice's reference clip that TTS_DEFAULT_REF points at:
 
     <assets_root>/voices/<voice_id>.wav / .sample.wav / voices.json
 
@@ -41,22 +41,21 @@ import uuid
 from pathlib import Path
 from typing import List, Optional
 
-from phansora.products.spokenverse.txt_to_voice.adapters.cosyvoice3_client import (
+from phansora.products.spokenverse.txt_to_voice.adapters.qwen3_tts_client import (
     LANGUAGES, LANGUAGE_DEFAULT,
     SPEED_MIN, SPEED_MAX, SPEED_DEFAULT,
-    INSTRUCT_MAX_CHARS,
 )
 from phansora.shared.paths import assets_dir, runtime_dir
 
 logger = logging.getLogger("spokenverse.voices")
 
-# CosyVoice works best with a 3-10 second reference clip (longer errors out). We keep
-# the first 9s (safely inside the range) — this clip is what it clones from, and
-# it's also what gets auto-transcribed, so the two stay in sync.
+# Cloning works best from a 3-10 second reference clip. We keep the first 9s — this clip
+# is what the engine clones from, and it's also what gets auto-transcribed, so the two
+# stay in sync.
 MAX_SECONDS = 9
 # We never end the reference on a hard mid-word cut: that leaves the prompt audio with no
-# "the speaker stopped" boundary (CosyVoice then leaks ~1s of prompt-like audio at the
-# start of every clone) and yields a half-sentence transcript with no closing punctuation.
+# "the speaker stopped" boundary (the clone then starts with a fragment of prompt-like
+# audio) and yields a half-sentence transcript with no closing punctuation.
 # Instead we cut at the last natural pause within the window and pad a little trailing
 # silence, so the clip ends cleanly after a whole word. Only accept a pause once we've kept
 # at least MIN_SECONDS of reference (a too-early pause would starve the clone of audio); if
@@ -66,20 +65,22 @@ TRAILING_SILENCE_SECONDS = 0.5
 # silencedetect thresholds: treat < -35 dB for >= 0.3s as a pause (inter-word/sentence gap).
 _SILENCE_NOISE_DB = "-35dB"
 _SILENCE_MIN_DUR = 0.3
-# CosyVoice reference clips: 24 kHz mono.
+# Reference clips: 24 kHz mono, the engine's own rate.
 _SAMPLE_RATE = 24000
 # Pending clips (uploaded but never approved or discarded) are pruned after this
 # long, so abandoned previews don't accumulate on disk forever.
 PENDING_TTL_SECONDS = 6 * 3600
 
-# Per-voice generation knobs, mirroring the options CosyVoice supports. These are
-# captured at approval and reapplied when the voice is later used for TTS. CosyVoice
-# clones from the clip PLUS its transcript, so the reference transcript (``ref_text``)
-# stored on the voice record is required at synthesis time (passed as prompt_text).
-# The limits themselves (LANGUAGES, SPEED_MIN/MAX, INSTRUCT_MAX_CHARS) come from the client.
+# Per-voice generation knobs, captured at approval and reapplied when the voice is later
+# used for TTS. The engine clones from the clip PLUS its transcript, so the reference
+# transcript (``ref_text``) stored on the voice record is passed at synthesis time (as
+# prompt_text). The limits themselves (LANGUAGES, SPEED_MIN/MAX) come from the client.
 
 # All persisted setting keys (used to backfill/read from the manifest + pending JSON).
-SETTING_KEYS = ("language", "speed", "instruct_text")
+SETTING_KEYS = ("language", "speed")
+# Keys older records may still carry that no longer mean anything (the delivery direction
+# went with CosyVoice). They are dropped whenever a record is read.
+_RETIRED_KEYS = ("instruct_text",)
 
 # Reserved store of app-wide DEFAULT voices, shown to every user in addition to their
 # own saved voices. A regular user_id can never resolve to this id (the server's
@@ -89,8 +90,8 @@ SETTING_KEYS = ("language", "speed", "instruct_text")
 DEFAULTS_ID = "_defaults"
 
 
-def clamp_settings(language=None, speed=None, instruct_text=None) -> dict:
-    """Coerce/clamp CosyVoice generation knobs to supported ranges, filling defaults."""
+def clamp_settings(language=None, speed=None) -> dict:
+    """Coerce/clamp the generation knobs to supported ranges, filling defaults."""
     lang = (str(language).strip().lower() if language else "")
     out = {"language": lang if lang in LANGUAGES else LANGUAGE_DEFAULT}
     try:
@@ -98,11 +99,13 @@ def clamp_settings(language=None, speed=None, instruct_text=None) -> dict:
     except (TypeError, ValueError):
         sp = SPEED_DEFAULT
     out["speed"] = max(SPEED_MIN, min(SPEED_MAX, round(sp, 3)))
-    # Delivery direction saved with the voice; "" means plain cloning. Whitespace is
-    # collapsed and the length capped to match what the engine will accept.
-    instruct = re.sub(r"\s+", " ", str(instruct_text or "").strip())[:INSTRUCT_MAX_CHARS]
-    out["instruct_text"] = instruct
     return out
+
+
+def _with_settings(rec: dict) -> dict:
+    """A stored voice record as the client sees it: valid knobs, no retired keys."""
+    clean = {k: v for k, v in rec.items() if k not in _RETIRED_KEYS}
+    return {**clean, **clamp_settings(**{k: rec.get(k) for k in SETTING_KEYS})}
 
 
 def _safe_id(value: str) -> str:
@@ -260,7 +263,7 @@ def create_pending(user_id: str, upload_path: Path) -> dict:
 
 
 def pending_path(user_id: str, token: str) -> Optional[Path]:
-    """The pending reference clip (what CosyVoice clones from)."""
+    """The pending reference clip (what the engine clones from)."""
     p = _pending_dir(user_id) / f"{_safe_token(token)}.wav"
     return p if p.exists() else None
 
@@ -416,7 +419,7 @@ def _list_own(user_id: str) -> List[dict]:
     for v in _load_manifest(user_id):
         if _own_voice_path(user_id, v.get("id", "")) is None:
             continue
-        out.append({**v, **clamp_settings(**{k: v.get(k) for k in SETTING_KEYS})})
+        out.append(_with_settings(v))
     return out
 
 
@@ -492,4 +495,4 @@ def rename_voice(user_id: str, voice_id: str, name: str) -> Optional[dict]:
             raise ValueError(f'You already have a voice named "{clean_name}". Please choose another name.')
         target["name"] = clean_name
         _save_manifest(user_id, items)
-    return {**target, **clamp_settings(**{k: target.get(k) for k in SETTING_KEYS})}
+    return _with_settings(target)

@@ -3,7 +3,7 @@
 # FastAPI backend for:
 #  - PDF -> TXT (PDF rendered to images -> Tesseract OCR -> DeepSeek cleanup/merge)
 #  - Audio -> TXT (speech transcription)
-#  - TXT -> Audio (CosyVoice)
+#  - TXT -> Audio (Qwen3-TTS voice cloning)
 #
 # Run:
 #   uvicorn server:app --host 0.0.0.0 --port 8000 --reload
@@ -111,19 +111,19 @@ async def _sweep_stale_pending_voices() -> None:
 @app.on_event("startup")
 async def _preload_tts_model() -> None:
     # Warm the TTS engine in the background so the first generation doesn't pay the
-    # one-time load. For CosyVoice this is the big one — weights + vLLM CUDA-graph
-    # capture (~80s) + first-run TensorRT engine build. Off-thread so startup and
-    # /health stay responsive; the load is lock-guarded, so a request that races the
-    # warmup just waits on the same load instead of starting a second one.
+    # one-time load: the Qwen3-TTS weights plus the CUDA-graph capture faster-qwen3-tts
+    # records in warmup(). Off-thread so startup and /health stay responsive; the load is
+    # lock-guarded, so a request that races the warmup just waits on the same load
+    # instead of starting a second one.
     #
-    # Dev escape hatch: set TTS_PRELOAD=0 to skip this. The CosyVoice model (and its
-    # heavy torch/vLLM imports) then never loads at startup — it lazy-loads on the first
-    # generation instead. Useful on machines that never run TTS locally (e.g. macOS / no
+    # Dev escape hatch: set TTS_PRELOAD=0 to skip this. The model (and its heavy torch
+    # imports) then never loads at startup — it lazy-loads on the first generation
+    # instead. Useful on machines that never run TTS locally (e.g. macOS / no
     # GPU), so `make dev` starts without loading the model.
     if os.getenv("TTS_PRELOAD", "1").strip().lower() in {"0", "false", "no", "off"}:
         import logging
         logging.getLogger("spokenverse").info(
-            "TTS_PRELOAD is off — skipping CosyVoice startup warmup (lazy-loads on first use)."
+            "TTS_PRELOAD is off — skipping the voice engine's startup warmup (lazy-loads on first use)."
         )
         return
 
@@ -132,7 +132,7 @@ async def _preload_tts_model() -> None:
     from phansora.products.spokenverse.txt_to_voice.adapters import backend as tts_backend
 
     threading.Thread(
-        target=tts_backend.preload, name="cosyvoice-preload", daemon=True
+        target=tts_backend.preload, name="tts-preload", daemon=True
     ).start()
 
 
@@ -345,8 +345,7 @@ async def txt_to_audio(
     chunk_chars: int = Form(2500),
     max_concurrency: int = Form(4),
     file_concurrency: int = Form(1),
-    speed: Optional[float] = Form(None),  # 0.5-2.0; native CosyVoice speed
-    instruct_text: Optional[str] = Form(None),  # delivery direction, e.g. "in a calm tone"
+    speed: Optional[float] = Form(None),  # 0.5-2.0; playback rate, pitch kept
     # Whether the audio stays here once sent. SpokenVerse keeps it: its history plays the
     # file back from here later. Narrava and Book Alchemy keep their own copy, so they send
     # keep=false and nothing is left here that no record names.
@@ -377,9 +376,9 @@ async def txt_to_audio(
     rendered = False
 
     # A non-"default" voice may be one of the user's saved cloned voices; resolve its id to
-    # the on-disk reference clip CosyVoice clones from, plus its stored transcript
-    # (``ref_text``) — CosyVoice conditions on that transcript (prompt_text). Fall back to
-    # the voice's saved language when the request doesn't override it.
+    # the on-disk reference clip the engine clones from, plus its stored transcript
+    # (``ref_text``), passed as prompt_text. Fall back to the voice's saved language when
+    # the request doesn't override it.
     resolved_voice = voice
     prompt_text: Optional[str] = None
     if voice and voice != "default":
@@ -391,10 +390,6 @@ async def txt_to_audio(
             if not language:
                 language = rec.get("language")
             prompt_text = rec.get("ref_text") or None
-            # The voice's saved delivery direction is the default; a value on the request
-            # overrides it for this render only.
-            if instruct_text is None:
-                instruct_text = rec.get("instruct_text") or None
 
     cfg = TTSConfig(
         voice=resolved_voice,
@@ -409,7 +404,6 @@ async def txt_to_audio(
         max_concurrency=max_concurrency,
         file_concurrency=file_concurrency,
         speed=speed,
-        instruct_text=instruct_text,
     )
 
     # A wedged engine is not this request's fault and will not be fixed by trying: the CUDA
@@ -480,7 +474,6 @@ async def txt_to_audio(
                 "max_concurrency": max_concurrency,
                 "file_concurrency": file_concurrency,
                 "speed": speed,
-                "instruct_text": instruct_text,
             },
         },
     )
@@ -570,40 +563,34 @@ async def audio_to_txt(
 @app.get("/tts-options")
 async def tts_options() -> dict:
     """
-    Options currently available from the CosyVoice backend.
+    Options currently available from the voice engine (Qwen3-TTS voice cloning).
     """
-    from phansora.products.spokenverse.txt_to_voice.adapters import cosyvoice3_client as cv
+    from phansora.products.spokenverse.txt_to_voice.adapters import qwen3_tts_client as engine
 
     voices = discover_voices()
     return {
-        "backend": "cosyvoice3",
+        "backend": "qwen3-tts",
         "voices": voices,
-        "languages": cv.LANGUAGES,
+        "languages": engine.LANGUAGES,
         "audio_formats": ["mp3", "wav"],
         "voice_cloning": "supported — clone from a reference clip + its transcript (ref_text)",
         "controls_available": {
-            "language": {"values": cv.LANGUAGES, "default": cv.LANGUAGE_DEFAULT,
+            "language": {"values": engine.LANGUAGES, "default": engine.LANGUAGE_DEFAULT,
                          "description": "language of the synthesized text"},
-            "speed": {"min": cv.SPEED_MIN, "max": cv.SPEED_MAX,
-                      "default": cv.SPEED_DEFAULT, "description": "native CosyVoice speed (mel time-scaling)"},
-            "instruct_text": {"max_chars": cv.INSTRUCT_MAX_CHARS, "default": "",
-                              "description": "natural-language delivery direction (e.g. 'speak in a "
-                                             "calm, reassuring tone'); empty = plain cloning"},
+            "speed": {"min": engine.SPEED_MIN, "max": engine.SPEED_MAX,
+                      "default": engine.SPEED_DEFAULT,
+                      "description": "playback rate; the pitch is kept"},
             "rate_volume": "`rate`/`volume` accepted for compatibility; ignored by backend",
         },
-        # Each also honours its COSYVOICE2_* predecessor when unset (see
-        # cosyvoice3_client._raw), so a .env not yet renamed still applies.
         "env_overrides": [
-            "COSYVOICE3_REPO", "COSYVOICE3_MODEL_DIR", "COSYVOICE3_FP16",
-            "COSYVOICE3_USE_VLLM", "COSYVOICE3_USE_TRT", "COSYVOICE3_DEFAULT_REF",
-            "COSYVOICE3_DEFAULT_REF_TEXT", "COSYVOICE3_LANGUAGE", "COSYVOICE3_SPEED",
-            "COSYVOICE3_MAX_CHARS",
+            "TTS_MODEL", "TTS_DEFAULT_REF", "TTS_DEFAULT_REF_TEXT", "TTS_MAX_CHARS",
+            "TTS_SPEED", "TTS_MAX_SEQ_LEN", "TTS_PRELOAD",
         ],
     }
 
 
 # ----------------------------
-# Custom voices (CosyVoice cloning)
+# Custom voices (voice cloning)
 # ----------------------------
 
 # Spoken during the create-voice preview so the user hears the cloned voice, not
@@ -615,16 +602,14 @@ VOICE_SAMPLE_TEXT = "This is a sample of your voice. Approve to save in your voi
 async def voice_preview(
     file: UploadFile = File(...),
     user_id: str = Form(...),
-    language: Optional[str] = Form(None),  # en/zh/ja/ko/yue/auto
-    speed: Optional[float] = Form(None),  # 0.5-2.0; native CosyVoice speed
-    instruct_text: Optional[str] = Form(None),  # delivery direction saved with the voice
+    language: Optional[str] = Form(None),  # one of the engine's LANGUAGES, or auto
+    speed: Optional[float] = Form(None),  # 0.5-2.0; playback rate, pitch kept
 ) -> dict:
     """Upload a reference clip, then synthesize a sample the user can preview.
 
     The upload is trimmed and normalized to a 24kHz mono WAV reference clip.
-    CosyVoice clones from the clip PLUS its transcript, so we auto-transcribe it
-    (whisper) and store the text as ``ref_text`` — that transcript is required at
-    synthesis (passed as prompt_text). We then run the engine to speak
+    The engine clones from the clip PLUS its transcript, so we auto-transcribe it
+    (whisper) and store the text as ``ref_text``, passed at synthesis as prompt_text. We then run the engine to speak
     ``VOICE_SAMPLE_TEXT``; that synthesized sample is what the user hears. Returns a
     token used to preview and then approve/discard. Nothing is saved as a usable
     voice until it is approved.
@@ -652,18 +637,16 @@ async def voice_preview(
     if ref_clip is None:
         raise HTTPException(status_code=400, detail="Could not process audio.")
 
-    knobs = voice_store.clamp_settings(
-        language=language, speed=speed, instruct_text=instruct_text
-    )
+    knobs = voice_store.clamp_settings(language=language, speed=speed)
 
-    # Auto-transcribe the reference clip and store it as ref_text. CosyVoice REQUIRES this
-    # transcript at synthesis (prompt_text). Best-effort: if it fails, ref_text stays empty
-    # and the preview below will surface the "needs transcript" error.
+    # Auto-transcribe the reference clip and store it as ref_text, which lets the engine
+    # clone the delivery as well as the timbre. Best-effort: if it fails, ref_text stays
+    # empty and the engine clones from the voice's timbre alone.
     ref_text = ""
     try:
         model = os.getenv("WHISPER_MODEL", "base")
         # Let whisper auto-detect the reference clip's language (None = auto).
-        wlang = knobs["language"] if knobs["language"] in ("en", "zh", "ja", "ko") else None
+        wlang = knobs["language"] if knobs["language"] != "auto" else None
         ref_text = (await asyncio.to_thread(
             _transcribe_audio_to_text_sync, ref_clip, model, wlang
         )).strip()
@@ -677,8 +660,8 @@ async def voice_preview(
         # includes prompt_text — the transcript of the clip the user just recorded of
         # their own voice. That is their speech in the server log, on every create.
         logger.debug(
-            "create-voice: synthesizing sample (language=%s speed=%s instruct=%s ref_text_chars=%d)",
-            knobs["language"], knobs["speed"], bool(knobs["instruct_text"]), len(ref_text or ""),
+            "create-voice: synthesizing sample (language=%s speed=%s ref_text_chars=%d)",
+            knobs["language"], knobs["speed"], len(ref_text or ""),
         )
         await synthesize_to_file(
             text=VOICE_SAMPLE_TEXT,
@@ -688,9 +671,8 @@ async def voice_preview(
             rate="+0%",
             volume="+0%",
             language=knobs["language"],
-            prompt_text=ref_text,  # CosyVoice conditions on the ref clip's transcript
+            prompt_text=ref_text,  # the ref clip's transcript
             speed=knobs["speed"],
-            instruct_text=knobs["instruct_text"],
         )
     except Exception as e:
         logger.exception("create-voice: synthesis failed")

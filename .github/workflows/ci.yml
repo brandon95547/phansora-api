@@ -1,8 +1,8 @@
 # Lint and test on every push to main and every pull request into it.
 #
 # The dependency set is requirements-ci.txt, not requirements.txt: the latter pins cp310
-# CUDA torch wheels and vLLM, which need the production GPU, and nothing in the suite
-# imports them. The versions it does install are prod's (tests/test_requirements.py).
+# CUDA torch wheels and the voice engine, which need the production GPU, and nothing in the
+# suite imports them. The versions it does install are prod's (tests/test_requirements.py).
 name: CI
 
 on:

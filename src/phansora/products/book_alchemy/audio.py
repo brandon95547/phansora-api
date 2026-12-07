@@ -1,6 +1,6 @@
 """Render a session script to a single audio file via the shared TTS service.
 
-The CosyVoice model is a per-process singleton with no unload path, so a second
+The voice engine is a per-process singleton with no unload path, so a second
 resident copy does not fit alongside the API's copy on a 16 GB GPU. Instead of
 loading its own model, the worker POSTs the script to the API's existing
 ``POST /spokenverse/txt-to-audio`` endpoint (the same one the frontend uses) and
@@ -8,7 +8,7 @@ saves the returned audio. That keeps a single, warmed model in the API process
 and funnels all synthesis through it (the GPU serializes inference anyway).
 
 The endpoint resolves a cloned-voice *id* -> its reference clip AND its stored
-transcript (``ref_text`` -> prompt_text, which CosyVoice conditions on), so we
+transcript (``ref_text`` -> prompt_text), so we
 pass the raw voice id (not a file path).
 """
 from __future__ import annotations
@@ -66,7 +66,6 @@ async def render_script_to_audio(
     voice: str = "default",
     output_format: str = "mp3",
     speed: Optional[float] = None,
-    instruct_text: Optional[str] = None,
 ) -> int:
     """Synthesize ``script`` to ``out_path`` via the shared TTS endpoint.
 
@@ -89,11 +88,6 @@ async def render_script_to_audio(
     form.add_field("keep", "false")
     if speed is not None:
         form.add_field("speed", str(speed))
-    # Delivery direction, e.g. "read this calmly". Sent only when the project asked
-    # for one: the endpoint falls back to the voice's OWN saved instruct_text when
-    # the field is absent, and a blank string would override that with nothing.
-    if instruct_text:
-        form.add_field("instruct_text", instruct_text)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     timeout = aiohttp.ClientTimeout(total=_HTTP_TIMEOUT_S)

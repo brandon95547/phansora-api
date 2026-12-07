@@ -171,7 +171,7 @@ def test_on_cuda_neither_product_loads_or_decodes_during_the_voice_engine_load(f
     monkeypatch.setenv("WHISPER_DEVICE", "cuda")
     monkeypatch.setenv("PHANSORA_GPU_GUEST_WAIT_SEC", "0.05")
 
-    with gpu.exclusive("the CosyVoice load"):
+    with gpu.exclusive("the voice engine load"):
         with pytest.raises(HTTPException) as refused:
             _spokenverse()._transcribe_audio_to_text_sync(Path("talk.wav"), "small", None)
         with pytest.raises(_align().AlignmentUnavailable, match="still loading"):

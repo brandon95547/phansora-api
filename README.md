@@ -5,7 +5,7 @@ serves all products, each under a path prefix:
 
 | Product | Prefix | What it does |
 |---|---|---|
-| **SpokenVerse** | `/spokenverse` | text→audio (CosyVoice voice cloning), PDF→text, audio→text |
+| **SpokenVerse** | `/spokenverse` | text→audio (Qwen3-TTS voice cloning), PDF→text, audio→text |
 | **Chrono-Origin** | `/chrono` | traces a story/myth's earliest origin (web-search research) |
 | **Research Atlas** | `/research-atlas` (and `/dossier`, the old prefix the Node worker still calls) | supplied research → a source-attributed report (DeepSeek) |
 | **Book Alchemy** | `/book-alchemy` | book → structured audio course |
@@ -50,7 +50,7 @@ because that provider has no `ANTHROPIC_MODEL` var to resolve through.
 
 | Product | Used for | Model | Var |
 |---|---|---|---|
-| SpokenVerse | text→speech + voice cloning | Fun-CosyVoice3-0.5B-RL | `TTS_ENGINE`, `COSYVOICE3_MODEL_DIR` |
+| SpokenVerse | text→speech + voice cloning | Qwen3-TTS-12Hz-1.7B-Base, run by faster-qwen3-tts | `TTS_MODEL` |
 | SpokenVerse | audio→text | faster-whisper | `WHISPER_MODEL` (`base`) |
 | Narrava Studio | word-level narration timing | faster-whisper | `NARRAVA_ALIGN_MODEL` → `WHISPER_MODEL` |
 | Narrava Studio | song words for captions and the storyboard | faster-whisper | `NARRAVA_LYRICS_MODEL` → `NARRAVA_ALIGN_MODEL` → `WHISPER_MODEL` |
@@ -91,9 +91,9 @@ with instructions if neither is found — so **don't** run a bare `python3 -m ve
 `requirements.txt` pins the `+cu126` torch 2.7.0 wheels as direct
 `download.pytorch.org/whl/cu126/…` CloudFront URLs, cp310 / `manylinux_2_28_x86_64`
 (the index links to Cloudflare R2, which the prod network can't reach over TLS). Prod
-runs on an **RTX A4000 (16 GB, Ampere)** — plenty for CosyVoice (~3 GB fp16); `+cu126`
-runs on any recent driver via CUDA minor-version compatibility. Note: the vLLM/TensorRT
-acceleration is CUDA-only; on CPU set `COSYVOICE3_USE_VLLM=0`/`_USE_TRT=0` (minutes/gen).
+runs on an **RTX A4000 (16 GB, Ampere)**; the voice engine takes about 5.5 GB of it.
+`+cu126` runs on any recent driver via CUDA minor-version compatibility. The voice engine
+is CUDA-only.
 For a CPU-only host, swap `whl/cu126` + `+cu126` for `whl/cpu` + `+cpu`.
 
 ### System dependencies (NOT installed by pip)
@@ -142,8 +142,8 @@ Verify a box has everything — run this on a **freshly provisioned host, before
 make doctor     # reports each dependency + the install command for this distro; exits non-zero if any are missing
 ```
 
-CosyVoice is a fourth non-pip dependency (a git checkout, not a package) — see
-[TTS engine — Fun-CosyVoice 3 (prod)](#tts-engine--fun-cosyvoice-3-prod) below.
+The voice engine is installed by a second step — see
+[TTS engine — Qwen3-TTS (prod)](#tts-engine--qwen3-tts-prod) below.
 
 ### Local dev on Mac
 
@@ -155,89 +155,54 @@ make dev            # API runs on http://localhost:8000
 ```
 
 The API boots **without** the TTS engine — every non-TTS route works immediately;
-only a voice-generation call needs CosyVoice, and without it you get a clean
-"engine not configured" error instead of a crash.
-
-CosyVoice's fast path (vLLM) is **CUDA-only**, so full-quality TTS is not
-available on a Mac. If you must synthesize locally, clone CosyVoice to `~/CosyVoice`,
-install the Mac torch build, and set in `.env`:
+only a voice-generation call needs it, and without it you get a clean error instead of a
+crash. The engine runs only on an NVIDIA GPU, so a Mac cannot synthesize. Set in `.env`:
 
 ```bash
-TTS_ENGINE=cosyvoice3
-COSYVOICE3_REPO=/Users/<you>/CosyVoice
-COSYVOICE3_FP16=0
-COSYVOICE3_USE_VLLM=0            # CUDA-only — falls back to the (slow) in-process LLM loop
-COSYVOICE3_USE_TRT=0            # CUDA-only
+TTS_PRELOAD=0                    # don't try to load the engine at startup
 WHISPER_DEVICE=cpu
 WHISPER_COMPUTE_TYPE=int8
 ```
 
-CosyVoice auto-selects CUDA when available and falls back to CPU otherwise (Mac has no
-CUDA). The `pynini` dependency (pulled in by CosyVoice's WeTextProcessing) is the tricky
-part on macOS — install it via conda (`conda install -c conda-forge pynini==2.1.6`).
+### TTS engine — Qwen3-TTS (prod)
 
-### TTS engine — Fun-CosyVoice 3 (prod)
+> **License:** Qwen3-TTS is released under **Apache-2.0** and faster-qwen3-tts under
+> **MIT** (commercial use permitted for both).
 
-> **License:** CosyVoice is released under **Apache-2.0** (commercial use permitted).
-
-CosyVoice is a git checkout, not a published pip package, run in-process. Its vLLM
-backend **hard-pins `torch==2.7.0`** and needs `transformers==4.51.3` + `pydantic>=2.9`,
-all pinned in `requirements.txt` and installed by `make install` — so run `make install`
-FIRST, then `make install-tts` (clones CosyVoice, installs its requirements with the
-conflicting torch/pydantic pins stripped, and downloads the Fun-CosyVoice3-0.5B-RL checkpoints):
+The engine is Qwen3-TTS 1.7B **Base**, the voice-cloning model: it speaks new text in the
+voice of a short reference clip. It runs in-process through **faster-qwen3-tts**, which
+records the model's per-step GPU work once as CUDA graphs and replays it — about 2× faster
+than real time on the A4000, against about 7.5× slower than real time without it. It
+needs no vLLM, no git checkout and no CUDA toolkit: only the NVIDIA driver.
 
 ```bash
-make install        # API venv: torch 2.7 + vllm 0.9.0 + transformers 4.51.3
-make install-tts    # clone CosyVoice + its deps + model  (COSYVOICE_REPO=/var/www/CosyVoice)
+make install        # API venv: torch 2.7 + the engine's libraries (transformers 5.15.1, …)
+make install-tts    # the two engine packages (--no-deps) + the model, into the HF cache
 ```
 
-`make install-tts` does the equivalent of:
+`make install-tts` installs `qwen-tts-hf` and `faster-qwen3-tts` with `--no-deps`:
+qwen-tts-hf declares gradio (its demo UI) and an older fastapi, which the API uses neither
+of. Every library the engine does use is pinned in `requirements.txt`. It then downloads
+`TTS_MODEL` (about 4.5 GB) with `scripts/download_tts_model.py`, so set `.env` first:
 
 ```bash
-git clone --recursive https://github.com/FunAudioLLM/CosyVoice.git /var/www/CosyVoice
-# strip torch/torchaudio/pydantic pins (they fight vLLM) and re-assert ours:
-sed -E '/^(torch|torchaudio|pydantic)==/d' /var/www/CosyVoice/requirements.txt > /tmp/cosy-reqs.txt
-.venv/bin/pip install torch==2.7.0 torchaudio==2.7.0 "pydantic>=2.9" -r /tmp/cosy-reqs.txt
-.venv/bin/python -c "from modelscope import snapshot_download; \
-  snapshot_download('FunAudioLLM/Fun-CosyVoice3-0.5B-2512', local_dir='/var/www/CosyVoice/pretrained_models/Fun-CosyVoice3-0.5B-RL', ignore_file_pattern=['speech_tokenizer_v3.batch.onnx'])"
-# The repo ships base (llm.pt) AND RL (llm.rl.pt) LLMs; CosyVoice3 only ever loads
-# llm.pt, so activate RL by putting it there. `make install-tts` does this for you.
-mv /var/www/CosyVoice/pretrained_models/Fun-CosyVoice3-0.5B-RL/llm.rl.pt \
-   /var/www/CosyVoice/pretrained_models/Fun-CosyVoice3-0.5B-RL/llm.pt
+TTS_MODEL=Qwen/Qwen3-TTS-12Hz-1.7B-Base
+# The "default" voice: a reference clip and exactly what is said in it.
+TTS_DEFAULT_REF=/path/to/ref.wav
+TTS_DEFAULT_REF_TEXT=the exact words spoken in ref.wav
 ```
 
-Then set in `.env` and restart the service:
+> **Runs on GPU (RTX A4000, 16 GB)**, about 5.5 GB. The engine loads **once at FastAPI
+> startup** (a per-process singleton): the weights, then `warmup()`, which records the CUDA
+> graphs. Recording needs the GPU to itself, so it runs inside `gpu.exclusive()` and a
+> Whisper call waits it out (`shared/gpu.py`). The preload runs off-thread, so `/health`
+> stays responsive. Run the service with a **single worker** (`make run`) — extra workers
+> would each load their own copy.
 
-```bash
-TTS_ENGINE=cosyvoice3
-COSYVOICE3_REPO=/var/www/CosyVoice
-# COSYVOICE3_MODEL_DIR=/var/www/CosyVoice/pretrained_models/Fun-CosyVoice3-0.5B-RL  # default
-COSYVOICE3_FP16=1                  # half VRAM + bandwidth (CUDA-only)
-COSYVOICE3_USE_VLLM=1              # vLLM LLM backend — the big speedup (CUDA-only)
-COSYVOICE3_USE_TRT=0               # TensorRT flow estimator — off on v3, not installed
-# "Default" voice needs a reference clip AND its transcript (CosyVoice conditions on the
-# transcript). Set both so warmup also kernel-warms and the FIRST request is fast:
-COSYVOICE3_DEFAULT_REF=/path/to/ref.wav
-COSYVOICE3_DEFAULT_REF_TEXT=the exact words spoken in ref.wav
-```
-
-> **Runs on GPU (RTX A4000, 16 GB).** CosyVoice loads at ~3 GB (fp16) with plenty of
-> headroom. The engine loads **once at FastAPI startup** (the model is a per-process
-> singleton) — this pays weights + vLLM CUDA-graph capture (~2 min). A Whisper call in
-> the same process during the capture fails and takes the preload down with it, so after
-> a restart wait for "CosyVoice preloaded + kernel-warmed" before transcribing. The startup
-> preload runs off-thread, so `/health` stays responsive; **subsequent requests only pay
-> synthesis time** (sub-real-time). Run the service with a **single worker** (`make run`)
-> — extra workers would each load their own copy, doubling VRAM and warmup.
-
-> **No CUDA toolkit / nvcc needed by the engine.** Unlike the old DeepSpeed path, vLLM's
-> CUDA ops ship precompiled in its wheels — the TTS engine needs only the NVIDIA
-> **driver**. `scripts/install-cuda-toolkit.sh` and the `cuda-env.conf` drop-in were written
-> for the DeepSpeed path; the drop-in is still installed on prod (see *Run* below).
-
-The API boots without the engine; only TTS calls need it. Speed (0.5–2.0×, native) is a
-per-request option — see `GET /spokenverse/tts-options`. There is no emotion control
-(CosyVoice has none; it clones from a reference clip + its transcript).
+The API boots without the engine; only TTS calls need it. Speed (0.5–2.0×) is a
+per-request option — see `GET /spokenverse/tts-options`. It is a pitch-preserving tempo
+change on the rendered audio (ffmpeg `atempo`). There is no delivery or emotion
+instruction: the cloning model reads the way the reference clip was spoken.
 
 ## Environment (`.env`)
 
@@ -251,11 +216,9 @@ both.
 | `CORS_ALLOW_ORIGINS` | `http://localhost:3000` | your real site origin(s) |
 | `PHANSORA_DATA_DIR` | *unset* → uses cwd | `/var/lib/phansora` (user voices/audio/db live here) |
 | `PHANSORA_ASSETS_DIR` | *unset* → `<repo>/assets` | rarely set; shipped read-only content (the default voices) |
-| `COSYVOICE3_REPO` | `~/CosyVoice` | `/var/www/CosyVoice` |
-| `COSYVOICE3_FP16` | `0` (CPU) | `1` (fp16 on GPU — faster, lower VRAM) |
-| `COSYVOICE3_USE_VLLM` | `0` (CUDA-only) | `1` (the LLM speedup) |
-| `COSYVOICE3_USE_TRT` | `0` (CUDA-only) | `0` (upstream warns on the v3 DiT engine) |
-| `COSYVOICE3_DEFAULT_REF` / `_REF_TEXT` | *unset* | ref clip + its transcript for the "default" voice |
+| `TTS_PRELOAD` | `0` (no NVIDIA GPU) | `1` (load the engine at startup) |
+| `TTS_DEFAULT_REF` / `_REF_TEXT` | *unset* | ref clip + its transcript for the "default" voice |
+| `HF_HOME` | *unset* → `~/.cache/huggingface` | where the engine's model and whisper's live |
 | `WHISPER_DEVICE` | `cpu` | `cuda` |
 | `WHISPER_COMPUTE_TYPE` | `int8` | `float16` |
 | `DB_HOST` / `DB_PORT` | your local Postgres | `127.0.0.1` / the shared Postgres port |
@@ -283,7 +246,7 @@ make worker   # Book Alchemy job runner — SEPARATE process, only needed for Bo
 
 **Prod (Linux GPU):** one **systemd** service, `deploy/phansora-api.service`, runs the API
 and, beside it, the Book Alchemy worker (restarted 5 s after a crash, stopped with the API),
-behind **nginx**. Install it with its drop-ins (`deploy/phansora-api.service.d/`):
+behind **nginx**. Install it with its drop-in (`deploy/phansora-api.service.d/`):
 
 ```bash
 sudo cp deploy/phansora-api.service /etc/systemd/system/
@@ -292,12 +255,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now phansora-api
 ```
 
-The two drop-ins only set environment for the unit:
-- `cuda-env.conf` puts the CUDA 12.6 toolkit (`nvcc`) and gcc-toolset-12 on the unit's
-  PATH, with `CUDA_HOME`, `CC`/`CXX` and the venv's `bin`, for anything that compiles CUDA
-  ops when it loads. It was written for the retired DeepSpeed engine; CosyVoice's vLLM
-  ships precompiled ops, but the drop-in is still installed on prod (see its header). The
-  toolkit it points at is installed by `scripts/install-cuda-toolkit.sh`.
+The drop-in only sets environment for the unit:
 - `zz-arch.conf` sets `TORCH_CUDA_ARCH_LIST=8.6` (the RTX A4000), so a CUDA kernel build
   targets this card instead of every architecture. Change it on another GPU.
 
@@ -344,33 +302,30 @@ word intact. There are **two** levels of splitting and **two** levels of joining
 ```
 text
  └─ pipeline split @ chunk_chars (2500)  ─────►  N pipeline chunks   (N=1 for text ≤ 2500 chars)
-      └─ engine split @ 200 chars ──────────►  ~M pieces of ≤ 200, on line/sentence boundaries
-           └─ inference each piece ─────────►  audio tensors  (cosy.inference_zero_shot)
-                └─ torch.cat (in memory) ───►  ONE .wav per pipeline chunk   (no intermediate files)
+      └─ engine split @ 400 chars ──────────►  ~M pieces of ≤ 400, on line/sentence boundaries
+           └─ generate each piece ──────────►  audio arrays  (generate_voice_clone)
+                └─ joined in memory ────────►  ONE .wav per pipeline chunk   (no intermediate files)
    ffmpeg concat the N .wav files ───────────►  merged.wav   (skipped entirely when N = 1)
    transcode ────────────────────────────────►  final .mp3
 ```
 
 - **Pipeline split** — `chunk_text(text, chunk_chars=2500)` (`shared/utils/chunking.py`),
   on paragraph/sentence boundaries. Most inputs are ≤ 2500 → a single pipeline chunk.
-- **Engine split** — inside `_synthesize_sync`, `_chunk_text(text, 200)`
-  (`txt_to_voice/adapters/cosyvoice3_client.py`) packs whole lines/sentences up to the
-  `MAX_CHARS_DEFAULT` / `COSYVOICE3_MAX_CHARS` cap (**200**; newline-aware so verse splits too).
-- **Join within a pipeline chunk** — the ≤200 pieces are **not** separate files; their audio
-  tensors are concatenated in RAM via `torch.cat` (`cosyvoice3_client.py`) → one wav.
+- **Engine split** — inside `_synthesize_sync`, `split_into_pieces(text, 400)`
+  (`txt_to_voice/adapters/pieces.py`) packs whole lines/sentences up to the
+  `TTS_MAX_CHARS` cap (**400**; newline-aware so verse splits too). Each piece is also a
+  point where a book's render can give way to a person's narration
+  (`spokenverse/admission.py`).
+- **Join within a pipeline chunk** — the pieces are **not** separate files; their audio is
+  joined in RAM (`qwen3_tts_client.py`) → one wav.
 - **Join across pipeline chunks** — only when text > 2500 (N > 1) are the per-chunk wavs
   written out and stitched with **ffmpeg** `concat_audio_files_ffmpeg` → `merged.wav`
   (`shared/utils/ffmpeg.py`; orchestrated in `txt_to_voice/pipeline.py`).
 - **Transcode** — `transcode_audio_ffmpeg` → the final mp3.
 
-**Why every word lands:** the concat steps always preserved order — nothing was ever dropped
-at a join. The words that used to vanish were never *generated*: given a long piece, CosyVoice
-truncates its tail mid-call. The 200-char cap keeps each piece short enough to finish. See
-known-issue #8.
-
 **Book Alchemy uses this same path.** `render_script_to_audio` (`book_alchemy/audio.py`) POSTs
 **one session script per session** to the very same `POST /spokenverse/txt-to-audio` endpoint
-(no `chunk_chars` → default 2500), so the 200-char cap and the flow above apply unchanged — a
+(no `chunk_chars` → default 2500), so the piece cap and the flow above apply unchanged — a
 long session just yields more pieces and (for scripts > 2500 chars) an ffmpeg concat, still one
 mp3. Long sessions do **not** hit nginx's `proxy_read_timeout` (300 s): the worker calls
 `http://127.0.0.1:8000` directly (bypassing nginx) with its own **3600 s** client timeout
@@ -387,67 +342,38 @@ phansora sweep             # remove them (--move-to DIR moves them there instead
 The API runs the sweep itself once a day (`src/phansora/sweep.py`), counted from the last run
 (`data/.sweep-last-run`), so restarts do not reset it. `PHANSORA_SWEEP=off` turns it off.
 
-## Known issues / what not to do (SpokenVerse + CosyVoice + vLLM)
+## Known issues / what not to do (SpokenVerse voice engine)
 
-Hard-won notes from the CosyVoice + vLLM GPU setup. **Read before touching the TTS engine
-or its torch/vLLM pins** — several of these cost real time.
+**Read before touching the TTS engine or its pins.**
 
-1. **vLLM 0.9.0 hard-pins `torch==2.7.0` — the whole API venv is on torch 2.7, not 2.8.**
-   Installing CosyVoice's own `requirements.txt` unmodified will *downgrade* torch to 2.3.1
-   and pydantic to 2.7.0 (its pins), breaking vLLM. A pip **constraints** file can't override
-   an explicit `==` pin, so `make install-tts` **strips** `torch`/`torchaudio`/`pydantic` from
-   CosyVoice's requirements and re-asserts `torch==2.7.0 torchaudio==2.7.0 pydantic>=2.9` on the
-   command line. If pip then errors on `deepspeed`/`lightning` capping torch, add them to the
-   strip list — they're training-only and unused at inference.
+1. **transformers is held at 5.15.1.** 5.24 breaks the Qwen3-TTS speech tokenizer at load
+   ("property 'upsample' of 'Qwen3TTSTokenizerV2Encoder' object has no setter").
 
-2. **Register `CosyVoice2ForCausalLM` with vLLM BEFORE constructing the engine.** CosyVoice's
-   LLM is a custom vLLM architecture; without `ModelRegistry.register_model(...)` (done in
-   `cosyvoice3_client._load_cosy`, gated on `COSYVOICE3_USE_VLLM`) vLLM raises "Cannot find
-   model module 'CosyVoice2ForCausalLM'".
+2. **Install the two engine packages with `--no-deps` (`make install-tts`).** qwen-tts-hf
+   declares gradio and an older fastapi; a plain install pulls gradio 3.x and moves the
+   API's fastapi pin.
 
 3. **The model loads ONCE at FastAPI startup; don't construct it per request.** It's a
-   per-process singleton (`_load_cosy`, lock-guarded, cached). Startup preload (off-thread)
-   pays weights + vLLM CUDA-graph capture (~2 min).
-   Constructing `CosyVoice` inside a request handler would re-pay all of that every call.
+   per-process singleton (`qwen3_tts_client._load`, lock-guarded, cached). Startup preload
+   (off-thread) pays the weights + the CUDA-graph recording.
 
-4. **Run a single uvicorn worker (`make run` → `--workers 1`).** vLLM's graph capture is
-   per-process and not disk-cached, and each worker holds its own resident engine — extra
-   workers multiply both VRAM and the ~2 min warmup. Scale non-TTS load via replicas/proxy.
+4. **Recording CUDA graphs needs the GPU to itself.** CUDA work from another thread during
+   the recording breaks the process's CUDA context for good — only a restart clears it
+   (`shared/gpu.py` has the measured history). So `warmup()` runs at load, inside
+   `gpu.exclusive()`, never lazily on the first request; whisper and the forced aligner go
+   through `gpu.guest()`.
 
-5. **CosyVoice needs the reference clip's transcript (`prompt_text`).** Unlike the old engine,
-   CosyVoice conditions on the transcript. Cloned voices store it as `ref_text` (auto-whisper
-   at create-voice); the `default` voice needs `COSYVOICE3_DEFAULT_REF_TEXT`. No transcript →
-   a clear "needs transcript" error, not silent garbage.
+5. **Run a single uvicorn worker (`make run` → `--workers 1`).** Each worker would hold its
+   own copy of the model and its graphs.
 
-6. **No emotion control.** CosyVoice has no emotion vector/intensity knob (that was IndexTTS2).
-   Only `speed` (0.5–2.0×, native) remains. Don't wire emotion sliders back into the UI.
+6. **The reference transcript makes the clone close.** With `prompt_text` (cloned voices
+   store it as `ref_text`, auto-whispered at create-voice; the `default` voice uses
+   `TTS_DEFAULT_REF_TEXT`) the engine clones the delivery as well as the timbre. Without it,
+   it falls back to the speaker's overall sound alone (x-vector mode), a looser match.
 
-7. **No CUDA toolkit / nvcc required by the engine.** vLLM ships precompiled CUDA ops in
-   its wheels; the TTS engine needs only the NVIDIA driver. `scripts/install-cuda-toolkit.sh`
-   and the `cuda-env.conf` systemd drop-in were written for DeepSpeed; the drop-in is still
-   installed on prod.
-
-8. **CosyVoice silently drops/skips words on long inference chunks — cap chunks at ~200 chars.**
-   Given a long text in a single `inference_zero_shot` call, CosyVoice intermittently stops
-   generating early and **omits whole clauses** — the dropped span clusters at the *tail* of the
-   chunk. It is **far worse with cloned voices** than the `default` voice, and it is a *model*
-   behavior, not a chunking-boundary or ffmpeg-concat bug (drops land mid-chunk, not at joins).
-   Measured on prod with a cloned voice (synthesize via the warm API → whisper-transcribe →
-   word-diff against the source): 550/400 chars dropped whole sentences, 300 dropped the tail,
-   250 dropped words in 1/2 trials, **200 was clean in 8/8 trials** (and clean on a 5-paragraph,
-   ~2 k-char / 351-word input). **Fix/workaround:** `MAX_CHARS_DEFAULT = 200` in
-   `txt_to_voice/adapters/cosyvoice3_client.py` bounds every inference chunk; `_chunk_text` packs
-   whole lines/sentences up to that cap (newline-aware so verse — line breaks, no periods — also
-   splits), and only a single run longer than the cap is broken at a word boundary. (See
-   *SpokenVerse txt → audio: chunking & concatenation* above for how the pieces re-join into one
-   mp3.) Tune without
-   redeploying via `COSYVOICE3_MAX_CHARS` in `.env` (then `systemctl restart phansora-api`). Do
-   **not** raise it back toward 550 "for fewer joins" — 250 already dropped words. If drops ever
-   reappear, lower it further and re-verify with the whisper word-diff method above.
-   *Latency note:* smaller chunks ⇒ more serialized inference (one `_INFER_LOCK`), so a very
-   large single upload to the synchronous `/txt-to-audio` can approach nginx's `proxy_read_timeout`
-   (300 s). Book Alchemy long-form runs through the durable worker, not that endpoint, so it is
-   unaffected; only watch the direct front-end upload path.
+7. **No delivery or emotion instruction.** The Base model is the only one installed, and it
+   takes none: a voice reads the way its reference clip was spoken. Don't wire a mood or
+   style field back into the UI. Speed (0.5–2.0×) is a tempo change on the rendered audio.
 
 ## Known issues / what not to do (Narrava Studio animation + DeepSeek)
 
