@@ -12,7 +12,7 @@ thread executor so the FastAPI event loop stays free.
 from __future__ import annotations
 
 import os
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from phansora.shared.ai.json_repair import parse_json_loose
 from phansora.shared.ai.retries import REFUSAL_STATUSES, ProviderError, refusal_message
@@ -39,14 +39,19 @@ class ProviderRejected(RuntimeError):
         self.provider = provider
 
 
+_PROVIDER_VARS = {
+    "DeepSeek": ("DEEPSEEK_API_KEY", "NARRAVA_MODEL / DEEPSEEK_MODEL"),
+    "OpenAI": ("OPENAI_API_KEY", "NARRAVA_MODEL / OPENAI_MODEL"),
+    "Anthropic": ("ANTHROPIC_API_KEY", "NARRAVA_GEOMETRY_MODEL / ANTHROPIC_MODEL"),
+}
+
+
 def _rejected(status: int, provider: str) -> ProviderRejected:
     """Each refusal in the only terms that help: what to go and do about it (see
     shared.ai.retries.refusal_message), naming the variables this product reads."""
-    key_var, model_var = (
-        ("DEEPSEEK_API_KEY", "DEEPSEEK_MODEL") if provider == "DeepSeek" else ("OPENAI_API_KEY", "OPENAI_MODEL")
-    )
+    key_var, model_vars = _PROVIDER_VARS[provider]
     message = refusal_message(
-        status, provider=provider, key_var=key_var, model_vars=f"NARRAVA_MODEL / {model_var}"
+        status, provider=provider, key_var=key_var, model_vars=model_vars
     ) or f"The {provider} API refused the request ({status})."
     return ProviderRejected(message, status=status, provider=provider)
 
@@ -161,6 +166,47 @@ def deepseek_json(system: str, user: str, *, max_output_tokens: int = 2000) -> A
     writing the provider switch exists for. The answer as parsed JSON, or {} (_parse_json).
     """
     return _parse_json(_deepseek_text(system, user, max_output_tokens=max_output_tokens, json_mode=True))
+
+
+# ── Anthropic (the geometric plan and form design) ──────────────────────────
+GEOMETRY_MODEL_VAR = "NARRAVA_GEOMETRY_MODEL"
+
+
+def geometry_configured() -> bool:
+    from phansora.shared.ai.anthropic import key_configured
+
+    return key_configured()
+
+
+def _geometry_effort() -> Optional[str]:
+    """NARRAVA_GEOMETRY_EFFORT, default medium; blank or `default` leaves it to the model."""
+    raw = os.getenv("NARRAVA_GEOMETRY_EFFORT")
+    raw = (raw if raw is not None else "medium").split("#", 1)[0].strip().lower()
+    return None if raw in ("", "default") else raw
+
+
+def geometry_json(system: str, user: str, *, max_output_tokens: int) -> Any:
+    """Always Anthropic: matching meaning to symbol is where a stronger model shows.
+
+    The answer as parsed JSON. Raises ValueError for an answer that is not JSON, was cut
+    off or was declined (the callers ask once more with feedback), ProviderRejected for an
+    account refusal, and ProviderError for anything else.
+    """
+    from phansora.shared.ai.anthropic import ModelDeclined, ReplyCutOff, complete_json
+
+    try:
+        return complete_json(
+            system, user,
+            model_var=GEOMETRY_MODEL_VAR,
+            max_tokens=max_output_tokens,
+            effort=_geometry_effort(),
+        )
+    except (ModelDeclined, ReplyCutOff) as exc:
+        raise ValueError(str(exc)) from exc
+    except ProviderError as exc:
+        if exc.status in REFUSAL_STATUSES:
+            raise _rejected(exc.status, "Anthropic") from exc
+        raise
 
 
 def generate_text(system: str, user: str, *, max_output_tokens: int = 2000) -> str:

@@ -1,6 +1,6 @@
 """AI media generation: a described visual -> a self-contained HTML5 Canvas animation.
 
-One LLM call (DeepSeek by default, Anthropic behind a switch) writes a complete HTML
+One LLM call (DeepSeek by default, Anthropic through shared.ai.anthropic behind a switch) writes a complete HTML
 document that draws the requested animation on a single <canvas>. The document is
 never shown to the user and never stored: the Node side loads it in a headless
 browser, drives ``window.renderFrame(t)`` frame by frame, encodes the frames to
@@ -31,10 +31,8 @@ logger = logging.getLogger("narrava-studio")
 # Provider switch, mirroring NARRAVA_LLM_PROVIDER on the script/storyboard path.
 _DEFAULT_PROVIDER = "deepseek"
 
-# Only the Anthropic branch carries a literal: it is the one provider whose model is
-# not already named in .env. The DeepSeek branch resolves through shared.ai.models,
-# which deliberately has no built-in default — see _missing_message() there.
-_ANTHROPIC_DEFAULT_MODEL = "claude-sonnet-4-6"
+# This call's own model: it beats ANTHROPIC_MODEL or DEEPSEEK_MODEL, by provider.
+_MODEL_VAR = "NARRAVA_ANIMATION_MODEL"
 
 
 def _provider() -> str:
@@ -88,28 +86,30 @@ def _reasoning_effort() -> str | None:
 
 
 def model_name() -> str:
-    if _provider() == "anthropic":
-        return os.environ.get("NARRAVA_ANIMATION_MODEL") or _ANTHROPIC_DEFAULT_MODEL
     from phansora.shared.ai.models import resolve_model
 
-    # NARRAVA_ANIMATION_MODEL > DEEPSEEK_MODEL. Raises MissingModelConfig when neither
-    # is set, which is the house convention: a hardcoded name breaks silently when the
-    # provider retires it.
-    return resolve_model("NARRAVA_ANIMATION_MODEL", provider="deepseek")
+    # NARRAVA_ANIMATION_MODEL > ANTHROPIC_MODEL or DEEPSEEK_MODEL, by provider. Raises
+    # MissingModelConfig when neither is set, which is the house convention: a hardcoded
+    # name breaks silently when the provider retires it.
+    return resolve_model(_MODEL_VAR, provider="anthropic" if _provider() == "anthropic" else "deepseek")
 
 
 def provider_configured() -> bool:
     if _provider() == "anthropic":
-        return bool(os.environ.get("ANTHROPIC_API_KEY"))
+        from phansora.shared.ai.anthropic import key_configured as anthropic_key
+        return anthropic_key()
     from phansora.shared.ai.deepseek import key_configured
 
     return key_configured()
 
 
 def required_key_name() -> str:
+    if _provider() == "anthropic":
+        from phansora.shared.ai.anthropic import KEY_VAR as ANTHROPIC_KEY
+        return ANTHROPIC_KEY
     from phansora.shared.ai.deepseek import KEY_VAR
 
-    return "ANTHROPIC_API_KEY" if _provider() == "anthropic" else KEY_VAR
+    return KEY_VAR
 
 
 # How each Animation Style choice is described to the model. The keys are the values the
@@ -342,39 +342,43 @@ def _strip_fences(text: str) -> str:
 
 
 def _anthropic_html(user_prompt: str) -> str:
-    import anthropic  # lazy — see the note at the top of this module
+    from phansora.shared.ai.anthropic import ModelDeclined, ReplyCutOff, complete_text
 
-    client = anthropic.Anthropic()
     # Thinking is OFF, on measurement: adaptive thinking spent 8+ minutes at the
     # default effort and ~3 minutes at medium designing an animation — far past
     # what a user waiting in the dialog (or the Node proxy's timeout) tolerates.
     # This is single-shot code generation with a validator and one feedback retry
-    # behind it, so the thinking latency buys little. Streamed so the connection
-    # stays comfortably clear of HTTP timeouts while ~10KB of HTML is written.
-    with client.messages.stream(
-        model=model_name(),
-        max_tokens=24000,
-        thinking={"type": "disabled"},
-        output_config={"effort": "medium"},
-        system=_SYSTEM,
-        messages=[{"role": "user", "content": user_prompt}],
-    ) as stream:
-        response = stream.get_final_message()
-    if response.stop_reason == "refusal":
-        raise ValueError("The model declined to generate this animation.")
-    if response.stop_reason == "max_tokens":
-        raise ValueError(
-            "The generated document was cut off before completion. Write a shorter, "
-            "more compact document: fewer helper functions, no long comments, and no "
-            "repeated drawing code that a loop could express."
+    # behind it, so the thinking latency buys little. The shared client streams, so
+    # the connection stays comfortably clear of HTTP timeouts while ~10KB of HTML is
+    # written.
+    try:
+        return complete_text(
+            _SYSTEM,
+            user_prompt,
+            model_var=_MODEL_VAR,
+            max_tokens=24000,
+            thinking={"type": "disabled"},
+            effort="medium",
         )
-    return "".join(block.text for block in response.content if block.type == "text")
+    except ModelDeclined as exc:
+        raise ValueError("The model declined to generate this animation.") from exc
+    except ReplyCutOff as exc:
+        raise ValueError(_CUT_OFF) from exc
+
+
+# A truncated document is a retryable generation problem, said the same way by both
+# providers, so the caller's feedback round asks for something shorter.
+_CUT_OFF = (
+    "The generated document was cut off before completion. Write a shorter, "
+    "more compact document: fewer helper functions, no long comments, and no "
+    "repeated drawing code that a loop could express."
+)
 
 
 def _deepseek_html(user_prompt: str) -> str:
     from phansora.shared.ai.deepseek import DeepSeekChatConfig, chat_sync
 
-    cfg = DeepSeekChatConfig.from_env(product_var="NARRAVA_ANIMATION_MODEL")
+    cfg = DeepSeekChatConfig.from_env(product_var=_MODEL_VAR)
     # Omitted rather than sent empty when disabled: DeepSeek ignores parameters it
     # does not recognize instead of rejecting them, so a wrong key would look like
     # it worked. See _reasoning_effort for why the default is off. Off is also said
@@ -405,11 +409,7 @@ def _deepseek_html(user_prompt: str) -> str:
     # on a missing </html> the validator would blame on the prompt.
     if (finish or "") == "length":
         _log_truncation(reply.body, choices[0].get("message") or {}, text)
-        raise ValueError(
-            "The generated document was cut off before completion. Write a shorter, "
-            "more compact document: fewer helper functions, no long comments, and no "
-            "repeated drawing code that a loop could express."
-        )
+        raise ValueError(_CUT_OFF)
     return text
 
 

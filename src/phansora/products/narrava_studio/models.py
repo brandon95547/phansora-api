@@ -1,7 +1,7 @@
 """Pydantic request/response models for Narrava Studio."""
 from __future__ import annotations
 
-from typing import List, Literal, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
@@ -329,3 +329,69 @@ class PlanResponse(BaseModel):
 
 class StoryboardResponse(BaseModel):
     scenes: List[StoryboardScene] = Field(default_factory=list)
+
+
+# ── Geometric narration videos ───────────────────────────────────────────────
+class GeometricWord(BaseModel):
+    w: str = Field(..., max_length=200)
+    s: float = Field(..., ge=0)
+    e: float = Field(..., ge=0)
+
+
+class FormParamSpec(BaseModel):
+    min: float
+    max: float
+    default: float
+    label: str = Field(default="", max_length=80)
+
+
+class FormMomentSpec(BaseModel):
+    id: str = Field(..., min_length=1, max_length=40)
+    label: str = Field(default="", max_length=80)
+
+
+class GeometricFormEntry(BaseModel):
+    """One library form as the planner sees it: what it means, and what it can be told."""
+    id: str = Field(..., min_length=1, max_length=80)
+    name: str = Field(..., min_length=1, max_length=80)
+    description: str = Field(default="", max_length=600)
+    tags: List[str] = Field(default_factory=list, max_length=16)
+    moments: List[FormMomentSpec] = Field(default_factory=list, max_length=12)
+    params: Dict[str, FormParamSpec] = Field(default_factory=dict, max_length=16)
+
+
+class GeometricStoryboardRequest(BaseModel):
+    words: List[GeometricWord] = Field(..., min_length=1, max_length=6000)
+    duration_sec: float = Field(..., gt=0, le=36000)
+    theme: str = Field(..., min_length=1, max_length=40)
+    forms: List[GeometricFormEntry] = Field(..., min_length=1, max_length=200)
+    max_scenes: int = Field(default=24, ge=1, le=60)
+
+
+class GeometricScene(BaseModel):
+    start_word: int
+    title: str
+    form: str
+    params: Dict[str, float] = Field(default_factory=dict)
+    # moment id -> the index of the word that sets it off
+    moments: Dict[str, int] = Field(default_factory=dict)
+    why: str = ""
+
+
+class GeometricStoryboardResponse(BaseModel):
+    scenes: List[GeometricScene]
+    # [first_word, last_word] per caption card, covering every word once, in order
+    phrases: List[Tuple[int, int]]
+
+
+class FormDesignRequest(BaseModel):
+    description: str = Field(..., min_length=1, max_length=600)
+    theme: str = Field(..., min_length=1, max_length=40)
+    # The scene's narration, so the form fits what is said over it.
+    words: str = Field(default="", max_length=2000)
+
+
+class FormDesignResponse(BaseModel):
+    # A composed form, checked by services/geometry_schema.py (the same rules as the
+    # studio's form-schema.js). A plain dict so `from` keeps its name.
+    form: Dict[str, Any]

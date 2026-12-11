@@ -5,7 +5,8 @@
 # Every product resolves its model the same way, most specific first:
 #
 #   1. <PRODUCT>_MODEL      — this product only (e.g. BOOK_ALCHEMY_MODEL)
-#   2. GEMINI_MODEL / OPENAI_MODEL / DEEPSEEK_MODEL — every product on that provider
+#   2. GEMINI_MODEL / OPENAI_MODEL / ANTHROPIC_MODEL / DEEPSEEK_MODEL — every product on
+#      that provider
 #   3. nothing — the call raises MissingModelConfig (there is no built-in name)
 #
 # Judgment calls resolve the same way through the *_REASONING_MODEL variables, falling
@@ -76,6 +77,10 @@ def _is_gemini(provider: str) -> bool:
     return provider.strip().lower() in ("gemini", "google")
 
 
+def _is_anthropic(provider: str) -> bool:
+    return provider.strip().lower() in ("anthropic", "claude")
+
+
 def provider_model(provider: str) -> str:
     """The model every product on ``provider`` uses unless it overrides.
 
@@ -84,6 +89,8 @@ def provider_model(provider: str) -> str:
         return _clean(os.getenv("GEMINI_MODEL"))
     if _is_openai(provider):
         return _clean(os.getenv("OPENAI_MODEL"))
+    if _is_anthropic(provider):
+        return _clean(os.getenv("ANTHROPIC_MODEL"))
     return (
         _clean(os.getenv("DEEPSEEK_MODEL"))
         or _clean(os.getenv("DEEPSEEK_CHAT_MODEL"))  # legacy name, still honored
@@ -109,6 +116,7 @@ def _missing_message(product_var: str | None, provider: str) -> str:
     provider_var = (
         "GEMINI_MODEL" if _is_gemini(provider)
         else "OPENAI_MODEL" if _is_openai(provider)
+        else "ANTHROPIC_MODEL" if _is_anthropic(provider)
         else "DEEPSEEK_MODEL"
     )
     wanted = " or ".join(n for n in (product_var, provider_var) if n)

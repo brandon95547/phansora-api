@@ -26,7 +26,8 @@ retired fails loudly at the call instead of 404-ing mid-request.
 | Product | Used for | Provider var (default) | Model var → falls back to |
 |---|---|---|---|
 | Narrava Studio | script + storyboard generation | `NARRAVA_LLM_PROVIDER` (`openai`) | `NARRAVA_MODEL` → `OPENAI_MODEL` / `DEEPSEEK_MODEL` |
-| Narrava Studio | **AI media generation** (writes the canvas animation) | `NARRAVA_ANIMATION_PROVIDER` (`deepseek`) | `NARRAVA_ANIMATION_MODEL` → `DEEPSEEK_MODEL` |
+| Narrava Studio | **AI media generation** (writes the canvas animation) | `NARRAVA_ANIMATION_PROVIDER` (`deepseek`) | `NARRAVA_ANIMATION_MODEL` → `DEEPSEEK_MODEL` / `ANTHROPIC_MODEL` |
+| Narrava Studio | geometric plan (scenes, forms, caption phrases) and form design | — (Anthropic only) | `NARRAVA_GEOMETRY_MODEL` → `ANTHROPIC_MODEL` |
 | Chrono-Origin | origin research + reasoning | `CHRONO_LLM_PROVIDER` (`openai`) | `CHRONO_MODEL` → `OPENAI_MODEL` / `DEEPSEEK_MODEL` |
 | Research Atlas | source cleanup, profiling, extraction into the report | — (DeepSeek only) | `RESEARCH_ATLAS_MODEL` → `DEEPSEEK_MODEL` |
 | Book Alchemy | book → course structure + lesson text | — (DeepSeek only) | `BOOK_ALCHEMY_MODEL` → `DEEPSEEK_MODEL` |
@@ -42,9 +43,8 @@ which is what exceeding the model's real output ceiling looks like.
 Reasoning-model overrides (`<PRODUCT>_REASONING_MODEL` → `{OPENAI,DEEPSEEK}_REASONING_MODEL`)
 apply on the research paths; unset means "reason with the chat model", not an error.
 
-**The one literal in the tree** is Narrava's Anthropic animation fallback,
-`claude-sonnet-4-6` — it applies only when `NARRAVA_ANIMATION_PROVIDER=anthropic`,
-because that provider has no `ANTHROPIC_MODEL` var to resolve through.
+Anthropic calls go through `shared/ai/anthropic.py` and resolve like every other provider:
+the product's own var, then `ANTHROPIC_MODEL`. There is no model name in the code.
 
 ### Local models (no API, run on this host)
 
@@ -60,8 +60,9 @@ alignment wants speed over a file whose text is already known.
 
 ### Keys
 
-`OPENAI_API_KEY`, `DEEPSEEK_API_KEY` (+ `DEEPSEEK_BASE_URL`), and — only when the
-animation provider is set to `anthropic` — `ANTHROPIC_API_KEY`. A product whose key is
+`OPENAI_API_KEY`, `DEEPSEEK_API_KEY` (+ `DEEPSEEK_BASE_URL`), and `ANTHROPIC_API_KEY`
+(Narrava's geometric plan and form design, and its animations when the animation provider
+is set to `anthropic`). A product whose key is
 missing returns **503** naming the variable; it does not fail at startup.
 
 ## Install

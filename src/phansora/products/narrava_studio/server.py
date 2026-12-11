@@ -14,6 +14,8 @@ Mounted by phansora.main under ``/studio``. Endpoints:
   POST /media/search       -> query       -> stock or web media to place
   POST /scene/suggest      -> one scene   -> fresh visual direction          [LLM]
   POST /storyboard         -> narration   -> media-placeholder scenes        [LLM]
+  POST /storyboard/geometric -> measured words + form library -> geometry scenes and caption phrases [Anthropic]
+  POST /geometry/form/design -> a description -> one composed geometric form (data only) [Anthropic]
   POST /narration/align    -> audio + script -> word timings
   POST /lyrics/transcribe  -> song        -> sung words with timings
   POST /lyrics/align       -> song + lyrics  -> word timings
@@ -40,8 +42,12 @@ from .models import (
     AnimationGenerateRequest,
     ConverseRequest,
     ConverseResponse,
+    FormDesignRequest,
+    FormDesignResponse,
     FromChaptersRequest,
     GuideRequest,
+    GeometricStoryboardRequest,
+    GeometricStoryboardResponse,
     GuideResponse,
     AnimationGenerateResponse,
     MediaSearchRequest,
@@ -57,7 +63,9 @@ from .models import (
     StoryboardRequest,
     StoryboardResponse,
 )
-from .services import align, animation, converse, documents, guide, llm, media, plan, script, storyboard, voices, web_images
+from .services import (
+    align, animation, converse, documents, geometric, guide, llm, media, plan, script, storyboard, voices, web_images,
+)
 from .services.jobs import jobs
 
 logger = logging.getLogger("narrava-studio")
@@ -93,6 +101,7 @@ def health():
         "configured": llm.provider_configured(),
         "animation_configured": animation.provider_configured(),
         "animation_model": animation.model_name(),
+        "geometry_configured": llm.geometry_configured(),
     }
 
 
@@ -600,6 +609,58 @@ async def build_storyboard(req: StoryboardRequest):
         logger.exception("Storyboard build failed")
         raise fail(502, "Storyboard build failed.", exc, logger=logger, context="Storyboard build failed") from exc
     return StoryboardResponse(scenes=scenes)
+
+
+def _ensure_geometry() -> None:
+    """The geometric plan and form design are pinned to Anthropic, whatever the provider
+    switch says, so they check their own key (as enhance_narration checks DeepSeek's)."""
+    if not llm.geometry_configured():
+        raise HTTPException(status_code=503, detail="ANTHROPIC_API_KEY is not configured.")
+
+
+@app.post("/storyboard/geometric", response_model=GeometricStoryboardResponse)
+async def geometric_storyboard(req: GeometricStoryboardRequest):
+    """A timed narration and the form library -> geometry scenes and caption phrases.
+
+    Every position in the answer is a word index; the studio turns them into seconds."""
+    _ensure_geometry()
+    try:
+        out = await asyncio.get_running_loop().run_in_executor(
+            None,
+            lambda: geometric.plan_geometric(
+                [w.model_dump() for w in req.words],
+                req.duration_sec,
+                req.theme,
+                [f.model_dump() for f in req.forms],
+                max_scenes=req.max_scenes,
+            ),
+        )
+    except llm.ProviderRejected as exc:
+        raise _provider_error(exc) from exc
+    except geometric.GeometryFailed as exc:
+        raise fail(502, "The AI could not plan this video. Try again.", exc, logger=logger,
+                   context="Geometric plan unusable") from exc
+    except Exception as exc:  # noqa: BLE001
+        raise fail(502, "Planning the video failed.", exc, logger=logger, context="Geometric plan failed") from exc
+    return GeometricStoryboardResponse(**out)
+
+
+@app.post("/geometry/form/design", response_model=FormDesignResponse)
+async def design_geometry_form(req: FormDesignRequest):
+    """A described figure -> one composed form, as data built from the engine's primitives."""
+    _ensure_geometry()
+    try:
+        form = await asyncio.get_running_loop().run_in_executor(
+            None, lambda: geometric.design_form(req.description, req.theme, req.words),
+        )
+    except llm.ProviderRejected as exc:
+        raise _provider_error(exc) from exc
+    except geometric.GeometryFailed as exc:
+        raise fail(502, "The AI could not design this form. Try again.", exc, logger=logger,
+                   context="Form design unusable") from exc
+    except Exception as exc:  # noqa: BLE001
+        raise fail(502, "Designing the form failed.", exc, logger=logger, context="Form design failed") from exc
+    return FormDesignResponse(form=form)
 
 
 if __name__ == "__main__":
