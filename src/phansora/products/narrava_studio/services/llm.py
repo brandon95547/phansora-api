@@ -170,8 +170,10 @@ def deepseek_json(system: str, user: str, *, max_output_tokens: int = 2000) -> A
 # ── The drawn videos' plans (Geometric, Sketchbook) and form design ──────────
 GEOMETRY_MODEL_VAR = "NARRAVA_GEOMETRY_MODEL"
 SKETCH_MODEL_VAR = "NARRAVA_SKETCH_MODEL"
-# A whole video's plan in one answer, thinking included: longer than a chat reply.
-_PLAN_TIMEOUT_S = 300.0
+# A whole video's plan in one answer, thinking included: longer than a chat reply, yet
+# two tries (geometric.ask_twice) must fit inside the app's own wait for the plan
+# (300 s for Geometric, src/narrava-studio/geometry.js).
+_PLAN_TIMEOUT_S = 140.0
 
 
 def geometry_configured() -> bool:
