@@ -35,7 +35,7 @@ def model(monkeypatch):
     asked: list[str] = []
     answers: list = []
 
-    def fake(system, user, *, max_output_tokens):
+    def fake(system, user, *, max_output_tokens, **_):
         asked.append(user)
         answer = answers.pop(0)
         if isinstance(answer, BaseException):

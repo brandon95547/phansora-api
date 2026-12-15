@@ -16,6 +16,7 @@ Mounted by phansora.main under ``/studio``. Endpoints:
   POST /storyboard         -> narration   -> media-placeholder scenes        [LLM]
   POST /storyboard/geometric -> measured words + form library -> geometry scenes and caption phrases [Anthropic]
   POST /geometry/form/design -> a description -> one composed geometric form (data only) [Anthropic]
+  POST /storyboard/sketchbook -> measured words + the studio's kit -> cast, scenes, new props, phrases [Anthropic]
   POST /narration/align    -> audio + script -> word timings
   POST /lyrics/transcribe  -> song        -> sung words with timings
   POST /lyrics/align       -> song + lyrics  -> word timings
@@ -60,11 +61,14 @@ from .models import (
     ScriptEnhanceResponse,
     ScriptGenerateRequest,
     ScriptGenerateResponse,
+    SketchbookRequest,
+    SketchbookResponse,
     StoryboardRequest,
     StoryboardResponse,
 )
 from .services import (
-    align, animation, converse, documents, geometric, guide, llm, media, plan, script, storyboard, voices, web_images,
+    align, animation, converse, documents, geometric, guide, llm, media, plan, script, sketchbook, storyboard, voices,
+    web_images,
 )
 from .services.jobs import jobs
 
@@ -643,6 +647,29 @@ async def geometric_storyboard(req: GeometricStoryboardRequest):
     except Exception as exc:  # noqa: BLE001
         raise fail(502, "Planning the video failed.", exc, logger=logger, context="Geometric plan failed") from exc
     return GeometricStoryboardResponse(**out)
+
+
+@app.post("/storyboard/sketchbook", response_model=SketchbookResponse)
+async def sketchbook_storyboard(req: SketchbookRequest):
+    """Timed words and the studio's kit -> a hand-drawn video's cast, scenes and phrases.
+
+    Every position in the answer is a word index; the studio turns them into seconds."""
+    _ensure_geometry()
+    try:
+        out = await asyncio.get_running_loop().run_in_executor(
+            None,
+            lambda: sketchbook.plan_sketchbook(
+                [w.model_dump() for w in req.words], req.duration_sec, req.kit, max_scenes=req.max_scenes,
+            ),
+        )
+    except llm.ProviderRejected as exc:
+        raise _provider_error(exc) from exc
+    except geometric.GeometryFailed as exc:
+        raise fail(502, "The AI could not plan this video. Try again.", exc, logger=logger,
+                   context="Sketchbook plan unusable") from exc
+    except Exception as exc:  # noqa: BLE001
+        raise fail(502, "Planning the video failed.", exc, logger=logger, context="Sketchbook plan failed") from exc
+    return SketchbookResponse(**out)
 
 
 @app.post("/geometry/form/design", response_model=FormDesignResponse)

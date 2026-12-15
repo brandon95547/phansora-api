@@ -33,20 +33,23 @@ class GeometryFailed(ValueError):
         self.problems = problems
 
 
-def _twice(
+def ask_twice(
     what: str,
     system: str,
     user: str,
     max_tokens: int,
     check: Callable[[Any, bool], Tuple[Optional[Any], List[str]]],
+    *,
+    model_var: str = llm.GEOMETRY_MODEL_VAR,
 ) -> Any:
-    """Ask, check, and ask once more with the problems listed."""
+    """Ask, check, and ask once more with the problems listed. Sketchbook's plan uses it
+    too (sketchbook.py), with its own model."""
     problems: List[str] = []
     for attempt in range(2):
         final = attempt == 1
         prompt = user if not problems else user + _feedback(problems)
         try:
-            raw = llm.geometry_json(system, prompt, max_output_tokens=max_tokens)
+            raw = llm.geometry_json(system, prompt, max_output_tokens=max_tokens, model_var=model_var)
         except ValueError as exc:
             problems = [f"The answer could not be read as JSON ({exc}). Answer with one JSON object only."]
             continue
@@ -103,7 +106,7 @@ def plan_geometric(
     timed = Words(words, duration_sec)
     catalog = {f["id"]: f for f in forms}
     user = _plan_prompt(timed, theme, forms, max_scenes)
-    return _twice(
+    return ask_twice(
         "Geometric plan", _PLAN_SYSTEM, user, _PLAN_MAX_TOKENS,
         lambda raw, final: check_plan(raw, timed, catalog, max_scenes=max_scenes, final=final),
     )
@@ -218,4 +221,4 @@ def design_form(description: str, theme: str, words: str = "") -> Dict[str, Any]
             raw = raw["form"]
         return check_form(raw)
 
-    return _twice("Form design", _form_system(), user, _FORM_MAX_TOKENS, check)
+    return ask_twice("Form design", _form_system(), user, _FORM_MAX_TOKENS, check)

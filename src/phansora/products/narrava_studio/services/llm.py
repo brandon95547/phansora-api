@@ -168,8 +168,9 @@ def deepseek_json(system: str, user: str, *, max_output_tokens: int = 2000) -> A
     return _parse_json(_deepseek_text(system, user, max_output_tokens=max_output_tokens, json_mode=True))
 
 
-# ── Anthropic (the geometric plan and form design) ──────────────────────────
+# ── Anthropic (the geometric and Sketchbook plans, and form design) ──────────
 GEOMETRY_MODEL_VAR = "NARRAVA_GEOMETRY_MODEL"
+SKETCH_MODEL_VAR = "NARRAVA_SKETCH_MODEL"
 
 
 def geometry_configured() -> bool:
@@ -185,8 +186,10 @@ def _geometry_effort() -> Optional[str]:
     return None if raw in ("", "default") else raw
 
 
-def geometry_json(system: str, user: str, *, max_output_tokens: int) -> Any:
+def geometry_json(system: str, user: str, *, max_output_tokens: int, model_var: str = GEOMETRY_MODEL_VAR) -> Any:
     """Always Anthropic: matching meaning to symbol is where a stronger model shows.
+    Sketchbook's plan passes its own ``model_var`` (SKETCH_MODEL_VAR); both fall back to
+    ANTHROPIC_MODEL.
 
     The answer as parsed JSON. Raises ValueError for an answer that is not JSON, was cut
     off or was declined (the callers ask once more with feedback), ProviderRejected for an
@@ -197,7 +200,7 @@ def geometry_json(system: str, user: str, *, max_output_tokens: int) -> Any:
     try:
         return complete_json(
             system, user,
-            model_var=GEOMETRY_MODEL_VAR,
+            model_var=model_var,
             max_tokens=max_output_tokens,
             effort=_geometry_effort(),
         )

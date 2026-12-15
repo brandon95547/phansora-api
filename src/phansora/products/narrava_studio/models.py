@@ -384,6 +384,23 @@ class GeometricStoryboardResponse(BaseModel):
     phrases: List[Tuple[int, int]]
 
 
+# ── Sketchbook videos ────────────────────────────────────────────────────────
+class SketchbookRequest(BaseModel):
+    words: List[GeometricWord] = Field(..., min_length=1, max_length=6000)
+    duration_sec: float = Field(..., gt=0, le=36000)
+    # The studio's kit (sketchbook/schema.js kitForPlanner): every name a plan may use.
+    kit: Dict[str, Any]
+    max_scenes: int = Field(default=24, ge=1, le=60)
+
+
+class SketchbookResponse(BaseModel):
+    # Each is checked again, value by value, by the studio (schema.js cleanPlan).
+    cast: List[Dict[str, Any]] = Field(default_factory=list)
+    props: List[Dict[str, Any]] = Field(default_factory=list)
+    scenes: List[Dict[str, Any]]
+    phrases: List[Tuple[int, int]]
+
+
 class FormDesignRequest(BaseModel):
     description: str = Field(..., min_length=1, max_length=600)
     theme: str = Field(..., min_length=1, max_length=40)
