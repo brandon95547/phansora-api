@@ -3,7 +3,7 @@
   plan_geometric  the narration's words + the form library -> scenes and caption phrases
   design_form     a description -> one composed form, pure data from fixed primitives
 
-Both ask Anthropic for JSON (llm.geometry_json), check the answer (geometric_plan,
+Both ask DeepSeek for JSON (llm.geometry_json), check the answer (geometric_plan,
 geometry_schema), and ask once more with what was wrong. A second bad answer is a
 GeometryFailed. The studio draws everything itself; nothing here is ever run.
 """

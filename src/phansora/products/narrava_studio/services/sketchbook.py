@@ -10,7 +10,7 @@ kit lacks as data: closed outlines in palette colors. Nothing here is ever run; 
 checks the plan again (schema.js cleanPlan) before it draws a line of it.
 
 The answer is checked here (sketchbook_plan.check_plan) and asked for once more with what
-was wrong (geometric.ask_twice), on Anthropic, NARRAVA_SKETCH_MODEL else ANTHROPIC_MODEL.
+was wrong (geometric.ask_twice), on DeepSeek, NARRAVA_SKETCH_MODEL else DEEPSEEK_MODEL.
 """
 from __future__ import annotations
 

@@ -12,7 +12,7 @@ thread executor so the FastAPI event loop stays free.
 from __future__ import annotations
 
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from phansora.shared.ai.json_repair import parse_json_loose
 from phansora.shared.ai.retries import REFUSAL_STATUSES, ProviderError, refusal_message
@@ -42,7 +42,6 @@ class ProviderRejected(RuntimeError):
 _PROVIDER_VARS = {
     "DeepSeek": ("DEEPSEEK_API_KEY", "NARRAVA_MODEL / DEEPSEEK_MODEL"),
     "OpenAI": ("OPENAI_API_KEY", "NARRAVA_MODEL / OPENAI_MODEL"),
-    "Anthropic": ("ANTHROPIC_API_KEY", "NARRAVA_GEOMETRY_MODEL / ANTHROPIC_MODEL"),
 }
 
 
@@ -168,48 +167,47 @@ def deepseek_json(system: str, user: str, *, max_output_tokens: int = 2000) -> A
     return _parse_json(_deepseek_text(system, user, max_output_tokens=max_output_tokens, json_mode=True))
 
 
-# ── Anthropic (the geometric and Sketchbook plans, and form design) ──────────
+# ── The drawn videos' plans (Geometric, Sketchbook) and form design ──────────
 GEOMETRY_MODEL_VAR = "NARRAVA_GEOMETRY_MODEL"
 SKETCH_MODEL_VAR = "NARRAVA_SKETCH_MODEL"
+# A whole video's plan in one answer, thinking included: longer than a chat reply.
+_PLAN_TIMEOUT_S = 300.0
 
 
 def geometry_configured() -> bool:
-    from phansora.shared.ai.anthropic import key_configured
-
-    return key_configured()
-
-
-def _geometry_effort() -> Optional[str]:
-    """NARRAVA_GEOMETRY_EFFORT, default medium; blank or `default` leaves it to the model."""
-    raw = os.getenv("NARRAVA_GEOMETRY_EFFORT")
-    raw = (raw if raw is not None else "medium").split("#", 1)[0].strip().lower()
-    return None if raw in ("", "default") else raw
+    """Is DeepSeek reachable? The drawn videos' plans always run on it."""
+    return deepseek_configured()
 
 
 def geometry_json(system: str, user: str, *, max_output_tokens: int, model_var: str = GEOMETRY_MODEL_VAR) -> Any:
-    """Always Anthropic: matching meaning to symbol is where a stronger model shows.
-    Sketchbook's plan passes its own ``model_var`` (SKETCH_MODEL_VAR); both fall back to
-    ANTHROPIC_MODEL.
+    """Always DeepSeek, whatever NARRAVA_LLM_PROVIDER says, with its thinking on: matching
+    meaning to picture is reasoning, and ``max_output_tokens`` is sized for the thinking
+    and the answer together. Sketchbook's plan passes its own ``model_var``
+    (SKETCH_MODEL_VAR); both fall back to DEEPSEEK_MODEL.
 
-    The answer as parsed JSON. Raises ValueError for an answer that is not JSON, was cut
-    off or was declined (the callers ask once more with feedback), ProviderRejected for an
-    account refusal, and ProviderError for anything else.
+    The answer as parsed JSON. Raises ValueError for an answer that is not JSON or was cut
+    off (the callers ask once more with feedback), ProviderRejected for an account refusal,
+    and ProviderError for anything else.
     """
-    from phansora.shared.ai.anthropic import ModelDeclined, ReplyCutOff, complete_json
+    from phansora.shared.ai.deepseek import DeepSeekChatConfig, chat_sync
 
+    cfg = DeepSeekChatConfig.from_env(product_var=model_var)
     try:
-        return complete_json(
-            system, user,
-            model_var=model_var,
-            max_tokens=max_output_tokens,
-            effort=_geometry_effort(),
+        text, finish = chat_sync(
+            cfg=cfg, system=system, user=user,
+            max_tokens=max_output_tokens, temperature=0.7, json_mode=True,
+            disable_thinking=False, timeout_s=_PLAN_TIMEOUT_S, max_retries=1,
         )
-    except (ModelDeclined, ReplyCutOff) as exc:
-        raise ValueError(str(exc)) from exc
     except ProviderError as exc:
         if exc.status in REFUSAL_STATUSES:
-            raise _rejected(exc.status, "Anthropic") from exc
+            raise _rejected(exc.status, "DeepSeek") from exc
         raise
+    if finish == "length":
+        raise ValueError("The answer was cut off before it finished. Answer more briefly.")
+    try:
+        return parse_json_loose(text)
+    except ValueError as exc:
+        raise ValueError("The answer was not JSON. Answer with one JSON object and nothing else.") from exc
 
 
 def generate_text(system: str, user: str, *, max_output_tokens: int = 2000) -> str:

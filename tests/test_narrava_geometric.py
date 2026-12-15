@@ -235,7 +235,7 @@ def test_without_a_key_both_routes_answer_503(monkeypatch):
     for path, body in (("/storyboard/geometric", _plan_body()),
                        ("/geometry/form/design", {"description": "a gate", "theme": "occult"})):
         r = api.post(path, json=body)
-        assert r.status_code == 503 and "ANTHROPIC_API_KEY" in r.json()["detail"]
+        assert r.status_code == 503 and "DEEPSEEK_API_KEY" in r.json()["detail"]
 
 
 def test_the_plan_route_answers(model):
@@ -274,6 +274,6 @@ def test_the_design_route_answers_with_the_form(model):
 
 def test_an_account_refusal_is_the_provider_503(model):
     _asked, answers = model
-    answers.append(llm.ProviderRejected("Anthropic rejected the API key.", status=401, provider="Anthropic"))
+    answers.append(llm.ProviderRejected("DeepSeek rejected the API key.", status=401, provider="DeepSeek"))
     r = TestClient(server.app).post("/geometry/form/design", json={"description": "an eye", "theme": "occult"})
     assert r.status_code == 503 and r.json()["detail"]["code"] == "provider_rejected"

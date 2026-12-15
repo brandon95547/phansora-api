@@ -27,8 +27,8 @@ retired fails loudly at the call instead of 404-ing mid-request.
 |---|---|---|---|
 | Narrava Studio | script + storyboard generation | `NARRAVA_LLM_PROVIDER` (`openai`) | `NARRAVA_MODEL` → `OPENAI_MODEL` / `DEEPSEEK_MODEL` |
 | Narrava Studio | **AI media generation** (writes the canvas animation) | `NARRAVA_ANIMATION_PROVIDER` (`deepseek`) | `NARRAVA_ANIMATION_MODEL` → `DEEPSEEK_MODEL` / `ANTHROPIC_MODEL` |
-| Narrava Studio | geometric plan (scenes, forms, caption phrases) and form design | — (Anthropic only) | `NARRAVA_GEOMETRY_MODEL` → `ANTHROPIC_MODEL` |
-| Narrava Studio | Sketchbook plan (cast, scenes from the studio's kit, new props, caption phrases) | — (Anthropic only) | `NARRAVA_SKETCH_MODEL` → `ANTHROPIC_MODEL` |
+| Narrava Studio | geometric plan (scenes, forms, caption phrases) and form design | — (DeepSeek only, thinking on) | `NARRAVA_GEOMETRY_MODEL` → `DEEPSEEK_MODEL` |
+| Narrava Studio | Sketchbook plan (cast, scenes from the studio's kit, new props, caption phrases) | — (DeepSeek only, thinking on) | `NARRAVA_SKETCH_MODEL` → `DEEPSEEK_MODEL` |
 | Chrono-Origin | origin research + reasoning | `CHRONO_LLM_PROVIDER` (`openai`) | `CHRONO_MODEL` → `OPENAI_MODEL` / `DEEPSEEK_MODEL` |
 | Research Atlas | source cleanup, profiling, extraction into the report | — (DeepSeek only) | `RESEARCH_ATLAS_MODEL` → `DEEPSEEK_MODEL` |
 | Book Alchemy | book → course structure + lesson text | — (DeepSeek only) | `BOOK_ALCHEMY_MODEL` → `DEEPSEEK_MODEL` |

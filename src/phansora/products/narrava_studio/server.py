@@ -14,9 +14,9 @@ Mounted by phansora.main under ``/studio``. Endpoints:
   POST /media/search       -> query       -> stock or web media to place
   POST /scene/suggest      -> one scene   -> fresh visual direction          [LLM]
   POST /storyboard         -> narration   -> media-placeholder scenes        [LLM]
-  POST /storyboard/geometric -> measured words + form library -> geometry scenes and caption phrases [Anthropic]
-  POST /geometry/form/design -> a description -> one composed geometric form (data only) [Anthropic]
-  POST /storyboard/sketchbook -> measured words + the studio's kit -> cast, scenes, new props, phrases [Anthropic]
+  POST /storyboard/geometric -> measured words + form library -> geometry scenes and caption phrases [DeepSeek]
+  POST /geometry/form/design -> a description -> one composed geometric form (data only) [DeepSeek]
+  POST /storyboard/sketchbook -> measured words + the studio's kit -> cast, scenes, new props, phrases [DeepSeek]
   POST /narration/align    -> audio + script -> word timings
   POST /lyrics/transcribe  -> song        -> sung words with timings
   POST /lyrics/align       -> song + lyrics  -> word timings
@@ -616,10 +616,10 @@ async def build_storyboard(req: StoryboardRequest):
 
 
 def _ensure_geometry() -> None:
-    """The geometric plan and form design are pinned to Anthropic, whatever the provider
-    switch says, so they check their own key (as enhance_narration checks DeepSeek's)."""
+    """The drawn videos' plans and form design are pinned to DeepSeek, whatever the
+    provider switch says, so they check its key (as enhance_narration does)."""
     if not llm.geometry_configured():
-        raise HTTPException(status_code=503, detail="ANTHROPIC_API_KEY is not configured.")
+        raise HTTPException(status_code=503, detail="DEEPSEEK_API_KEY is not configured.")
 
 
 @app.post("/storyboard/geometric", response_model=GeometricStoryboardResponse)

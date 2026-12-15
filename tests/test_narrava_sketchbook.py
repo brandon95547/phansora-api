@@ -109,4 +109,32 @@ def test_the_route_answers_and_checks_its_input(model):
 def test_without_a_key_the_route_answers_503(monkeypatch):
     monkeypatch.setattr(llm, "geometry_configured", lambda: False)
     r = TestClient(server.app).post("/storyboard/sketchbook", json={"words": WORDS, "duration_sec": 40, "kit": KIT})
-    assert r.status_code == 503
+    assert r.status_code == 503 and "DEEPSEEK_API_KEY" in r.json()["detail"]
+
+
+def test_the_plan_asks_deepseek_with_thinking_and_reads_its_answer(monkeypatch):
+    from phansora.shared.ai import deepseek
+
+    sent = {}
+
+    def fake_chat(**kw):
+        sent.update(kw)
+        return deepseek.ChatReply('```json\n{"scenes": []}\n```', "stop")
+
+    monkeypatch.setattr(deepseek, "chat_sync", fake_chat)
+    monkeypatch.setattr(deepseek, "api_key", lambda: "k")
+    monkeypatch.setenv("DEEPSEEK_MODEL", "deepseek-v4-flash")
+    monkeypatch.setenv("NARRAVA_SKETCH_MODEL", "deepseek-v4-pro")
+    out = llm.geometry_json("s", "u", max_output_tokens=900, model_var=llm.SKETCH_MODEL_VAR)
+    assert out == {"scenes": []}
+    assert sent["cfg"].model == "deepseek-v4-pro" and sent["disable_thinking"] is False and sent["json_mode"] is True
+
+
+def test_a_cut_off_answer_is_sent_back(monkeypatch):
+    from phansora.shared.ai import deepseek
+
+    monkeypatch.setattr(deepseek, "chat_sync", lambda **kw: deepseek.ChatReply('{"scenes": [', "length"))
+    monkeypatch.setattr(deepseek, "api_key", lambda: "k")
+    monkeypatch.setenv("DEEPSEEK_MODEL", "deepseek-v4-flash")
+    with pytest.raises(ValueError):
+        llm.geometry_json("s", "u", max_output_tokens=900)
