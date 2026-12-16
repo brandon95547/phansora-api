@@ -70,7 +70,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--language", default=None, help="Text language: en/zh/ja/ko/de/fr/ru/pt/es/it/auto (default en)")
     parser.add_argument("--ref-text", dest="ref_text", default=None,
                         help="Transcript of the reference clip (clones the delivery as well as the timbre)")
-    parser.add_argument("--format", dest="output_format", default="mp3", choices=["mp3", "wav"])
+    parser.add_argument("--format", dest="output_format", default="mp3", choices=["mp3", "wav", "opus"])
     parser.add_argument("--chunk-chars", type=int, default=2500)
 
     # --- generation knobs ---

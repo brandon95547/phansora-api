@@ -37,7 +37,7 @@ class TTSConfig:
     use_gpu: bool  # accepted for compatibility; the engine always runs on CUDA
     rate: str  # accepted for compatibility; ignored by the engine
     volume: str  # accepted for compatibility; ignored by the engine
-    output_format: str  # "mp3" or "wav"
+    output_format: str  # "mp3", "wav" or "opus" (shared/utils/ffmpeg.py AUDIO_OUTPUTS)
     chunk_chars: int = 2500
     speaker: Optional[str] = None  # optional alias; treated as a reference-clip path
     language: Optional[str] = None  # one of the engine's LANGUAGES, or auto

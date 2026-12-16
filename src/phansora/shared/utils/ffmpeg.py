@@ -60,16 +60,32 @@ def concat_audio_files_ffmpeg(files: Sequence[Path], final_path: Path) -> None:
         list_file.unlink(missing_ok=True)
 
 
+# The formats a rendered voice file can be written as: the encoder for each, and the media
+# type it is served with. Every encode below and every route that serves or lists one reads
+# this table, so a format is added in one place.
+#
+# Opus at 32 kb/s is clear speech at about a sixth of the MP3's size. libopus accepts only
+# 8, 12, 16, 24 or 48 kHz, so its rate is set here; given after loudnorm's -ar, it is the
+# one ffmpeg uses.
+AUDIO_OUTPUTS = {
+    ".mp3": (["-codec:a", "libmp3lame", "-q:a", "2"], "audio/mpeg"),
+    ".wav": (["-codec:a", "pcm_s16le"], "audio/wav"),
+    ".opus": (["-codec:a", "libopus", "-b:a", "32k", "-ar", "48000"], "audio/ogg"),
+}
+
+
+def audio_codec_args(dst_path: Path, purpose: str) -> list[str]:
+    """The encoder arguments for ``dst_path``'s extension, from AUDIO_OUTPUTS."""
+    ext = dst_path.suffix.lower()
+    if ext not in AUDIO_OUTPUTS:
+        raise ValueError(f"Unsupported target extension for {purpose}: {ext}")
+    return AUDIO_OUTPUTS[ext][0]
+
+
 def transcode_audio_ffmpeg(src_path: Path, dst_path: Path) -> None:
     """Transcode a single audio file to target format inferred by extension."""
     dst_path.parent.mkdir(parents=True, exist_ok=True)
-    ext = dst_path.suffix.lower()
-    if ext == ".mp3":
-        codec_args = ["-codec:a", "libmp3lame", "-q:a", "2"]
-    elif ext == ".wav":
-        codec_args = ["-codec:a", "pcm_s16le"]
-    else:
-        raise ValueError(f"Unsupported target extension for transcode: {ext}")
+    codec_args = audio_codec_args(dst_path, "transcode")
 
     cmd = [
         "ffmpeg",
@@ -126,13 +142,7 @@ def loudnorm_audio(
     encode to ``dst`` (format inferred by extension). Forcing ``-ar`` keeps loudnorm from
     resampling to 192 kHz. Used as the final pass on every rendered TTS file."""
     dst_path.parent.mkdir(parents=True, exist_ok=True)
-    ext = dst_path.suffix.lower()
-    if ext == ".mp3":
-        codec_args = ["-codec:a", "libmp3lame", "-q:a", "2"]
-    elif ext == ".wav":
-        codec_args = ["-codec:a", "pcm_s16le"]
-    else:
-        raise ValueError(f"Unsupported target extension for loudnorm: {ext}")
+    codec_args = audio_codec_args(dst_path, "loudnorm")
 
     cmd = [
         "ffmpeg",

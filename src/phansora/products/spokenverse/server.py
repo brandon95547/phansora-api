@@ -35,6 +35,7 @@ from phansora.shared.audio import whisper
 from phansora.shared.auth import enforce_user_scope
 from phansora.shared.errors import fail
 from phansora.shared.paths import runtime_root
+from phansora.shared.utils.ffmpeg import AUDIO_OUTPUTS
 from phansora.shared.utils.uploads import (
     safe_ext as _safe_ext,
     safe_stem as _safe_stem,
@@ -341,7 +342,7 @@ async def txt_to_audio(
     volume: str = Form("+0%"),
     speaker: Optional[str] = Form(None),
     language: Optional[str] = Form(None),
-    output_format: Literal["mp3", "wav"] = Form("mp3"),
+    output_format: Literal["mp3", "wav", "opus"] = Form("mp3"),
     chunk_chars: int = Form(2500),
     max_concurrency: int = Form(4),
     file_concurrency: int = Form(1),
@@ -480,7 +481,7 @@ async def txt_to_audio(
 
     return FileResponse(
         path=str(audio_path),
-        media_type="audio/mpeg" if output_format == "mp3" else "audio/wav",
+        media_type=AUDIO_OUTPUTS[audio_path.suffix][1],
         filename=audio_path.name,
         background=None if keep else BackgroundTask(shutil.rmtree, out_dir, ignore_errors=True),
     )
@@ -572,7 +573,7 @@ async def tts_options() -> dict:
         "backend": "qwen3-tts",
         "voices": voices,
         "languages": engine.LANGUAGES,
-        "audio_formats": ["mp3", "wav"],
+        "audio_formats": [ext.lstrip(".") for ext in AUDIO_OUTPUTS],
         "voice_cloning": "supported — clone from a reference clip + its transcript (ref_text)",
         "controls_available": {
             "language": {"values": engine.LANGUAGES, "default": engine.LANGUAGE_DEFAULT,
@@ -804,7 +805,7 @@ async def get_user_history(user_id: str) -> dict:
     # Walking a user's folders is blocking disk work; off the event loop, so a long
     # history does not stall every other request on this single-worker process.
     txt_files = await asyncio.to_thread(_file_listing, user_txt_dir, ("*.txt",))
-    audio_files = await asyncio.to_thread(_file_listing, user_audio_dir, ("*.mp3", "*.wav"))
+    audio_files = await asyncio.to_thread(_file_listing, user_audio_dir, tuple(f"*{ext}" for ext in AUDIO_OUTPUTS))
 
     return {
         "user_id": safe_user,
@@ -820,8 +821,8 @@ async def get_user_audio_file(user_id: str, filename: str) -> FileResponse:
     if safe_name != filename:
         raise HTTPException(status_code=400, detail="Invalid filename.")
     ext = (Path(safe_name).suffix or "").lower()
-    if ext not in {".mp3", ".wav"}:
-        raise HTTPException(status_code=400, detail="Only mp3/wav files are supported.")
+    if ext not in AUDIO_OUTPUTS:
+        raise HTTPException(status_code=400, detail="Only mp3, wav and opus files are supported.")
 
     audio_path = _user_audio_dir(safe_user) / safe_name
     if not audio_path.exists() or not audio_path.is_file():
@@ -829,7 +830,7 @@ async def get_user_audio_file(user_id: str, filename: str) -> FileResponse:
 
     return FileResponse(
         path=str(audio_path),
-        media_type="audio/mpeg" if ext == ".mp3" else "audio/wav",
+        media_type=AUDIO_OUTPUTS[ext][1],
         filename=safe_name,
     )
 
@@ -841,8 +842,8 @@ async def delete_user_audio_file(user_id: str, filename: str) -> dict:
     if safe_name != filename:
         raise HTTPException(status_code=400, detail="Invalid filename.")
     ext = (Path(safe_name).suffix or "").lower()
-    if ext not in {".mp3", ".wav"}:
-        raise HTTPException(status_code=400, detail="Only mp3/wav files are supported.")
+    if ext not in AUDIO_OUTPUTS:
+        raise HTTPException(status_code=400, detail="Only mp3, wav and opus files are supported.")
 
     audio_path = _user_audio_dir(safe_user) / safe_name
     if not audio_path.exists() or not audio_path.is_file():
